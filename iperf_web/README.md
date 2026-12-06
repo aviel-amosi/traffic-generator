@@ -88,3 +88,7 @@ python iperf_web\tests\test_e2e.py
 ```
 הבדיקה מפעילה `iperf3 -s` ו-`iperf_web.py` אמיתיים על `127.0.0.1` (בפורטים פנויים), מריצה בדיקות TCP ו-UDP דרך ה-API ובודקת את התוצאות, את הדף ואת מספר הגרסה.
 היא לא נוגעת ב-`~/.iperf_web.json`. התיקייה `tests` לא מועתקת ל-Jetson.
+
+אם יש חיבור SSH ל-Jetson (הכינוי `jetson`, נוצר על ידי `setup_ssh.bat`), הבדיקה גם פותחת את הדף ב-Chromium של ה-Jetson
+(גרסה 85, ישנה) ובודקת שרואים מה נבחר ב-Client/Server, ב-TCP/UDP וב-Per row. בלי SSH החלק הזה מדולג.
+**לפני כל commit מריצים את הבדיקות. כל אפשרות CSS/JS חדשה בדף צריכה לעבוד גם ב-Chromium 85.**

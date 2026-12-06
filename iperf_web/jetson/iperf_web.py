@@ -1071,8 +1071,11 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 .seg label small{font-size:11px;font-weight:500;line-height:1.25;opacity:.85}
 .seg label:hover{color:var(--ink)}
 .seg input{position:absolute;width:0;height:0;margin:0;opacity:0 !important;pointer-events:none}
-.seg label:has(input:checked){background:var(--accent);color:var(--accent-ink);box-shadow:0 1px 3px rgba(0,0,0,.18)}
-.seg label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+/* input comes right before its label: "input:checked + label" works in old browsers too
+   (the Jetson has Chromium 85: no parent selector there, see tests/test_e2e.py) */
+.seg input:checked + label{background:var(--accent);color:var(--accent-ink);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.seg input:focus + label{box-shadow:0 0 0 3px var(--accent-soft)}
+.seg input:checked:focus + label{box-shadow:0 0 0 3px var(--accent-soft),0 1px 3px rgba(0,0,0,.18)}
 .seg.choice label{font-size:14.5px}
 .seg.mini{padding:2px;gap:2px}
 .seg.mini label{padding:3px 11px;font-size:12.5px}
@@ -1134,7 +1137,7 @@ main{display:flex;flex-direction:column;gap:16px;min-width:0}
 .key[hidden]{display:none}
 .canvas-wrap{position:relative;height:330px}
 .charts.multi .canvas-wrap{height:240px}
-canvas{position:absolute;inset:0;width:100%;height:100%}
+canvas{position:absolute;top:0;left:0;width:100%;height:100%}
 .final{padding:10px 14px;font-weight:600;font-variant-numeric:tabular-nums}
 .final:empty{display:none}
 .final::before{content:"Final  ";color:var(--muted);font-weight:500}
@@ -1172,8 +1175,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
  <fieldset id="form">
   <div class="sec">Role of this machine (<span id="hostname">Jetson</span>)</div>
   <div class="seg choice">
-    <label><input type="radio" name="mode" value="client" checked>Client<small>connects and runs the test</small></label>
-    <label><input type="radio" name="mode" value="server">Server<small>waits for a client</small></label>
+    <input type="radio" name="mode" value="client" id="mode_client" checked><label for="mode_client">Client<small>connects and runs the test</small></label>
+    <input type="radio" name="mode" value="server" id="mode_server"><label for="mode_server">Server<small>waits for a client</small></label>
   </div>
   <div class="hint" id="modehint"></div>
 
@@ -1188,8 +1191,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 
   <div class="sec c-only-sec">Test</div>
   <div class="seg choice c-only" id="protoseg">
-    <label><input type="radio" name="proto" value="TCP" checked>TCP<small>max throughput, retransmits</small></label>
-    <label><input type="radio" name="proto" value="UDP">UDP<small>fixed rate, loss &amp; jitter</small></label>
+    <input type="radio" name="proto" value="TCP" id="proto_tcp" checked><label for="proto_tcp">TCP<small>max throughput, retransmits</small></label>
+    <input type="radio" name="proto" value="UDP" id="proto_udp"><label for="proto_udp">UDP<small>fixed rate, loss &amp; jitter</small></label>
   </div>
   <div class="grid2" style="margin-top:10px">
     <label class="fld c-only"><span>Bandwidth (-b)</span><input type="text" id="f_bw" placeholder="e.g. 14M, 0 = max"></label>
@@ -1237,9 +1240,9 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <span class="spacer"></span>
     <span class="lbl" id="colslbl">Per row</span>
     <div class="seg mini" id="colsctl">
-      <label><input type="radio" name="cols" value="1" checked>1</label>
-      <label><input type="radio" name="cols" value="2">2</label>
-      <label><input type="radio" name="cols" value="3">3</label>
+      <input type="radio" name="cols" value="1" id="cols_1" checked><label for="cols_1">1</label>
+      <input type="radio" name="cols" value="2" id="cols_2"><label for="cols_2">2</label>
+      <input type="radio" name="cols" value="3" id="cols_3"><label for="cols_3">3</label>
     </div>
   </div>
   <div class="charts" id="charts"></div>

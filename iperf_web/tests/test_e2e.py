@@ -15,6 +15,7 @@ from iperf_web/windows/iperf3.exe.
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -39,11 +40,22 @@ def load_module(path, name="iperf_web_under_test"):
 
 
 def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+    """A port free for both TCP and UDP. Windows (Hyper-V/WSL) reserves some port ranges for UDP
+    only; iperf3 UDP tests on such a port fail with 'unable to start stream listener'."""
+    for _ in range(50):
+        t = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        t.bind(("127.0.0.1", 0))
+        port = t.getsockname()[1]
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            u.bind(("127.0.0.1", port))
+            return port
+        except OSError:
+            continue
+        finally:
+            u.close()
+            t.close()
+    raise RuntimeError("no port free for both TCP and UDP")
 
 
 def find_iperf3():
@@ -101,6 +113,39 @@ class TestUnits(unittest.TestCase):
         self.assertEqual([p[7] for p in series], [5, 0])
         self.assertEqual(series[0][2], 188.0)
         self.assertEqual(s.stats(series)["retr"], "5")
+
+    # ---- the page must work in the Jetson's own browser (Chromium 85, from 2020) ----
+    def test_page_has_no_features_missing_in_chromium85(self):
+        page = self.m.PAGE
+        too_new = {
+            ":has(": "CSS :has() needs Chromium 105",
+            ":is(": "CSS :is() needs Chromium 88",
+            ":where(": "CSS :where() needs Chromium 88",
+            ":focus-visible": "CSS :focus-visible needs Chromium 86",
+            "inset:": "CSS inset needs Chromium 87",
+            "aspect-ratio": "CSS aspect-ratio needs Chromium 88",
+            "??": "JS ?? is not in old Chromium builds without flags",
+            "?.": "JS ?. is not in old Chromium builds without flags",
+            "replaceChildren": "JS replaceChildren needs Chromium 86",
+            "structuredClone": "JS structuredClone needs Chromium 98",
+            ".at(": "JS Array.at needs Chromium 92",
+        }
+        for needle, why in too_new.items():
+            self.assertNotIn(needle, page, why)
+
+    def test_radio_selectors_are_marked_without_has(self):
+        # Every radio in a .seg group comes right before its <label for=...>, and the
+        # selected option is styled with "input:checked + label".
+        page = self.m.PAGE
+        self.assertIn(".seg input:checked + label{", page)
+        groups = {"mode": ["client", "server"], "proto": ["TCP", "UDP"], "cols": ["1", "2", "3"]}
+        for name, values in groups.items():
+            for value in values:
+                m = re.search(r'<input type="radio" name="%s" value="%s" id="([\w-]+)"[^>]*>\s*<label for="([\w-]+)"'
+                              % (name, re.escape(value)), page)
+                self.assertIsNotNone(m, "%s=%s: radio must be followed by its label" % (name, value))
+                self.assertEqual(m.group(1), m.group(2), "%s=%s: label 'for' does not match the radio id"
+                                 % (name, value))
 
     def test_no_retransmits_is_null(self):
         s = self.m.Session("", "test", False)
@@ -175,7 +220,10 @@ class TestEndToEnd(unittest.TestCase):
             st = self.get("/api/state?since=0&epoch=")
             if st["status"] == "idle" and st["final"]:
                 return st
-        self.fail("test did not finish: %s" % (st and st["status"]))
+        lines = (st or {}).get("lines", [])
+        log = "\n".join("%s %s" % (l[0], l[1]) for l in lines[-25:])
+        self.fail("test did not finish (status %s, run_id %s, %d log lines). Last output:\n%s"
+                  % (st and st["status"], st and st["run_id"], len(lines), log))
 
     # ---- page and info ----
     def test_1_info(self):
@@ -244,6 +292,121 @@ class TestEndToEnd(unittest.TestCase):
             if self.get("/api/state?since=0&epoch=")["status"] == "idle":
                 return
         self.fail("Stop did not end the endless test")
+
+
+# --------------------------------------------------------------------------
+# The page in the Jetson's real browser (Chromium 85), over SSH
+# --------------------------------------------------------------------------
+
+JETSON = os.environ.get("IPERF_TEST_JETSON", "jetson")   # SSH alias (video_stream\windows\setup_ssh.bat)
+SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "LogLevel=ERROR"]
+
+SELFTEST_HEAD = """<script>window.__errs = [];
+window.addEventListener("error", function (e) { window.__errs.push(String(e.message)); });</script>"""
+
+# Runs inside the page: reads the computed colors of the selected and unselected options.
+SELFTEST_BODY = """<script>
+setTimeout(function () {
+  var r = {errors: window.__errs};
+  function radio(name, value) { return document.querySelector('input[name="' + name + '"][value="' + value + '"]'); }
+  function bg(name, value) {   // background of the label the user sees for this option
+    var inp = radio(name, value);
+    if (!inp) return "missing";
+    var lab = (inp.id && document.querySelector('label[for="' + inp.id + '"]')) || inp.closest("label");
+    return lab ? getComputedStyle(lab).backgroundColor : "missing";
+  }
+  try {
+    r.mode = [bg("mode", "client"), bg("mode", "server")];
+    r.proto = [bg("proto", "TCP"), bg("proto", "UDP")];
+    r.cols = [bg("cols", "1"), bg("cols", "2")];
+    radio("proto", "UDP").click();
+    r.proto_after_click = [bg("proto", "UDP"), bg("proto", "TCP")];
+    radio("mode", "server").click();
+    r.mode_after_click = [bg("mode", "server"), bg("mode", "client")];
+    r.charts = document.querySelectorAll("#charts .chart").length;
+    r.body_light = getComputedStyle(document.body).backgroundColor;
+    document.getElementById("theme").click();   // auto -> light
+    document.getElementById("theme").click();   // light -> dark
+    r.theme = document.documentElement.getAttribute("data-theme");
+    r.body_dark = getComputedStyle(document.body).backgroundColor;
+    r.mode_dark = [bg("mode", "server"), bg("mode", "client")];
+  } catch (e) {
+    r.errors.push("self-test: " + e.message);
+  }
+  document.body.setAttribute("data-selftest", JSON.stringify(r));
+}, 800);
+</script>"""
+
+
+def ssh(cmd, timeout=90):
+    return subprocess.run(["ssh"] + SSH_OPTS + [JETSON, cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def jetson_chromium():
+    try:
+        r = ssh("command -v chromium-browser", timeout=15)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+@unittest.skipUnless(shutil.which("ssh") and jetson_chromium(), "Jetson not reachable over SSH (alias '%s')" % JETSON)
+class TestJetsonBrowser(unittest.TestCase):
+    """The selected option must be visibly marked in the Jetson's own Chromium."""
+
+    @classmethod
+    def setUpClass(cls):
+        import html as htmllib
+        m = load_module(SCRIPT, "iperf_web_jetson_browser")
+        page = m.PAGE.replace("<head>", "<head>\n" + SELFTEST_HEAD, 1).replace("</body>", SELFTEST_BODY + "\n</body>", 1)
+        tmp = tempfile.mkdtemp()
+        try:
+            local = os.path.join(tmp, "iperf_selftest.html")
+            with open(local, "w", encoding="utf-8", newline="\n") as f:
+                f.write(page)
+            subprocess.run(["scp", "-q"] + SSH_OPTS + [local, "%s:/tmp/iperf_selftest.html" % JETSON],
+                           check=True, timeout=60)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        r = ssh("rm -rf /tmp/iperf_selftest_prof; chromium-browser --version; "
+                "timeout 60 chromium-browser --headless --disable-gpu --user-data-dir=/tmp/iperf_selftest_prof "
+                "--window-size=1280,900 --virtual-time-budget=5000 --dump-dom file:///tmp/iperf_selftest.html "
+                "2>/dev/null; rm -rf /tmp/iperf_selftest_prof /tmp/iperf_selftest.html")
+        cls.browser = r.stdout.splitlines()[0] if r.stdout else ""
+        found = re.search(r'data-selftest="([^"]*)"', r.stdout)
+        if not found:
+            raise AssertionError("the page self-test did not run in %s:\n%s" % (cls.browser, r.stdout[-1500:]))
+        cls.result = json.loads(htmllib.unescape(found.group(1)))
+
+    def assertMarked(self, key):
+        self.assertIn(key, self.result, "the self-test stopped early: %s" % self.result.get("errors"))
+        selected, other = self.result[key]
+        self.assertNotIn("missing", (selected, other), "%s: label not found" % key)
+        self.assertNotEqual(selected, other, "%s: the selected option looks the same as the other one in %s"
+                            % (key, self.browser))
+
+    def test_no_js_errors(self):
+        self.assertEqual(self.result["errors"], [], self.browser)
+
+    def test_charts_rendered(self):
+        self.assertEqual(self.result["charts"], 1)
+
+    def test_client_server_marked(self):
+        self.assertMarked("mode")
+        self.assertMarked("mode_after_click")
+
+    def test_tcp_udp_marked(self):
+        self.assertMarked("proto")
+        self.assertMarked("proto_after_click")
+
+    def test_per_row_marked(self):
+        self.assertMarked("cols")
+
+    def test_dark_mode(self):
+        self.assertEqual(self.result["theme"], "dark")
+        self.assertNotEqual(self.result["body_light"], self.result["body_dark"])
+        self.assertMarked("mode_dark")
 
 
 if __name__ == "__main__":
