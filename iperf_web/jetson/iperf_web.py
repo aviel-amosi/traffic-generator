@@ -658,6 +658,7 @@ class Session:
         self.agg = {}
         self.summaries = []
         self.retr_total = 0
+        self.retr_seen = False   # iperf3 prints a Retr column only on the TCP sender (not with -R)
         self.server_section = False
 
     def merge_server_interval(self, d):
@@ -742,6 +743,7 @@ class Session:
                 a["lost"], a["total"] = d["lost"], d["total"]
             if d["retr"] is not None and d["id"] != "SUM":
                 self.retr_total += d["retr"]
+                self.retr_seen = True
             if len(self.agg) > GRAPH_WINDOW * 2:
                 for k in sorted(self.agg)[:len(self.agg) - GRAPH_WINDOW]:
                     del self.agg[k]
@@ -784,14 +786,27 @@ class Session:
         jit = [p[4] for p in s if p[4] is not None]
         if jit:
             out["jitter"] = "%.3f ms" % jit[-1]
-        if self.run_params.get("proto") == "TCP" and self.run_params.get("mode") == "client":
+        if not lossy:
+            # UDP sender: loss is known only from the receiver's final report.
+            lossd = self.summary_loss()
+            if lossd:
+                lost, total = lossd["lost"], lossd["total"]
+                out["loss"] = "%.2f%%  (%d/%d)" % ((100.0 * lost / total) if total else 0, lost, total)
+                out["jitter"] = "%.3f ms" % lossd["jitter"]
+        if self.retr_seen and self.run_params.get("mode") == "client":
             out["retr"] = str(self.retr_total)
         return out
+
+    def summary_sums(self):
+        return [d for d in self.summaries if d["id"] == "SUM"] or self.summaries
+
+    def summary_loss(self):
+        return next((d for d in reversed(self.summary_sums()) if d["lost"] is not None), None)
 
     def final(self, s):
         if not self.summaries:
             return ""
-        sums = [d for d in self.summaries if d["id"] == "SUM"] or self.summaries
+        sums = self.summary_sums()
         sender = next((d for d in sums if d["role"] == "sender"), None)
         receiver = next((d for d in sums if d["role"] == "receiver"), None)
         parts = []
@@ -806,7 +821,7 @@ class Session:
                 parts.append("Result: %.2f Mbps" % best["mbps"])
             elif s:
                 parts.append("Average: %.2f Mbps" % self.weighted_avg(s))
-        lossd = next((d for d in reversed(sums) if d["lost"] is not None), None)
+        lossd = self.summary_loss()
         if lossd:
             pct = 100.0 * lossd["lost"] / lossd["total"] if lossd["total"] else 0
             parts.append("Loss: %d/%d (%.2f%%)" % (lossd["lost"], lossd["total"], pct))
