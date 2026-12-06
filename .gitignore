@@ -1,0 +1,10 @@
+# Older tools kept on disk only (not part of this repo)
+iperf_gui/
+iperf3_final/
+
+# Python
+__pycache__/
+*.pyc
+
+# Local Claude Code settings
+.claude/settings.local.json

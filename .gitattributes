@@ -1,0 +1,15 @@
+# Scripts that run on the Jetson must keep LF line endings
+*.sh   text eol=lf
+*.py   text eol=lf
+
+# Windows scripts
+*.bat  text eol=crlf
+*.ps1  text eol=crlf
+
+*.md   text
+VERSION text
+
+# Binaries (the .reg file is UTF-16)
+*.exe  binary
+*.dll  binary
+*.reg  binary
