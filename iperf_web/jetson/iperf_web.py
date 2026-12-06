@@ -520,6 +520,31 @@ def save_settings(p):
         pass
 
 
+def app_version():
+    """Version of this tool: the deploy marker on the Jetson, else the repo's VERSION file."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    info = {}
+    try:
+        with open(os.path.join(here, ".deployed_version"), "r") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k in ("version", "commit", "changes") and v:
+                    info[k] = v
+    except Exception:
+        pass
+    if info.get("version"):
+        return {"version": info["version"], "commit": info.get("commit", ""),
+                "changes": info.get("changes", ""), "dev": False}
+    try:
+        with open(os.path.join(here, "..", "..", "VERSION"), "r") as f:
+            v = f.readline().strip()
+        if v:
+            return {"version": v, "commit": "", "changes": "", "dev": True}
+    except Exception:
+        pass
+    return {"version": "unknown", "commit": "", "changes": "", "dev": False}
+
+
 def local_ips():
     ips = []
     if not IS_WIN:
@@ -727,7 +752,7 @@ class Session:
                 return
             key = round(d["end"], 2)
             a = self.agg.setdefault(key, {"start": d["start"], "end": d["end"], "sum": 0.0, "sum_line": None,
-                                          "lost": 0, "total": 0, "jit": [], "has_loss": False})
+                                          "lost": 0, "total": 0, "jit": [], "has_loss": False, "retr": None})
             if d["id"] == "SUM":
                 a["sum_line"] = d["mbps"]
             else:
@@ -744,6 +769,7 @@ class Session:
             if d["retr"] is not None and d["id"] != "SUM":
                 self.retr_total += d["retr"]
                 self.retr_seen = True
+                a["retr"] = (a["retr"] or 0) + d["retr"]
             if len(self.agg) > GRAPH_WINDOW * 2:
                 for k in sorted(self.agg)[:len(self.agg) - GRAPH_WINDOW]:
                     del self.agg[k]
@@ -758,7 +784,7 @@ class Session:
             else:
                 loss = None
             jit = sum(a["jit"]) / len(a["jit"]) if a["jit"] else None
-            out.append([a["start"], a["end"], round(bw, 4), loss, jit, a["lost"], a["total"]])
+            out.append([a["start"], a["end"], round(bw, 4), loss, jit, a["lost"], a["total"], a.get("retr")])
         return out
 
     @staticmethod
@@ -865,7 +891,7 @@ class ThreadingServer(socketserver.ThreadingMixIn, HTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "iperf-web/1.0"
+    server_version = "iperf-web/" + app_version()["version"]
 
     def log_message(self, fmt, *args):  # keep the terminal quiet
         pass
@@ -893,6 +919,7 @@ class Handler(BaseHTTPRequestHandler):
                 "platform": "Windows" if IS_WIN else "Linux",
                 "live": IS_WIN and _HAS_CONPTY or not IS_WIN,
                 "presets": PRESETS, "dscp": DSCP_CHOICES, "params": session.params,
+                "app_version": app_version(),
             })
         elif u.path == "/api/state":
             q = parse_qs(u.query)
@@ -979,13 +1006,18 @@ PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>iperf3 Traffic Generator</title>
+<script>
+try { const t = localStorage.getItem("iperf_web.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
 <style>
 :root{
   --bg:#f3f4f6; --panel:#ffffff; --ink:#18202e; --muted:#6b7280; --line:#e2e5ea; --field:#f8f9fb;
   --accent:#2160d8; --accent-ink:#ffffff; --accent-soft:#e7eefc;
   --good:#0f7b54; --good-soft:#e3f4ec; --bad:#c23a32; --bad-soft:#fbe9e7; --warn:#a35f00; --warn-soft:#fdf1dc;
   --chart-bw:#2160d8; --chart-fill:rgba(33,96,216,.10); --chart-loss:#d0453c; --grid:#eceef2; --axis:#8a919c;
+  --chart-jitter:#7c4dd6; --chart-lost:#c2410c; --chart-retr:#b7791f;
   --log-bg:#111722; --log-ink:#d3d9e3; --log-info:#7fb0ff; --log-sum:#7ee0a8; --log-warn:#f2c26b; --log-err:#ff8a80;
+  color-scheme:light;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
@@ -993,7 +1025,9 @@ PAGE = r"""<!doctype html>
     --accent:#5b8cff; --accent-ink:#0b1020; --accent-soft:#1e2a45;
     --good:#4cc38a; --good-soft:#15302a; --bad:#ff7b72; --bad-soft:#3a1d1c; --warn:#f0b452; --warn-soft:#3a2c14;
     --chart-bw:#6f9bff; --chart-fill:rgba(111,155,255,.13); --chart-loss:#ff7b72; --grid:#232a37; --axis:#7d8696;
+    --chart-jitter:#b49bff; --chart-lost:#ff9e6b; --chart-retr:#f0c05a;
     --log-bg:#0b0f15;
+    color-scheme:dark;
   }
 }
 :root[data-theme="dark"]{
@@ -1001,7 +1035,9 @@ PAGE = r"""<!doctype html>
   --accent:#5b8cff; --accent-ink:#0b1020; --accent-soft:#1e2a45;
   --good:#4cc38a; --good-soft:#15302a; --bad:#ff7b72; --bad-soft:#3a1d1c; --warn:#f0b452; --warn-soft:#3a2c14;
   --chart-bw:#6f9bff; --chart-fill:rgba(111,155,255,.13); --chart-loss:#ff7b72; --grid:#232a37; --axis:#7d8696;
+  --chart-jitter:#b49bff; --chart-lost:#ff9e6b; --chart-retr:#f0c05a;
   --log-bg:#0b0f15;
+  color-scheme:dark;
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);
@@ -1010,6 +1046,10 @@ header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 20px
   background:var(--panel);border-bottom:1px solid var(--line)}
 header h1{font-size:17px;margin:0;font-weight:650;letter-spacing:.2px}
 header .meta{color:var(--muted);font-size:12.5px}
+.ver{font-size:11.5px;font-weight:650;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);
+  font-variant-numeric:tabular-nums;cursor:default}
+.ver:empty{display:none}
+#theme{padding:4px 10px;font-size:15px;line-height:1.2;min-width:38px}
 header .spacer{flex:1}
 .pill{display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;font-size:12.5px;
   font-weight:600;background:var(--field);color:var(--muted);border:1px solid var(--line)}
@@ -1026,9 +1066,18 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 .sec{font-size:11px;font-weight:700;letter-spacing:.7px;text-transform:uppercase;color:var(--muted);margin:16px 0 8px}
 .sec:first-child{margin-top:0}
 .seg{display:flex;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:3px;gap:3px}
-.seg label{flex:1;text-align:center;padding:6px 0;border-radius:6px;cursor:pointer;font-weight:600;color:var(--muted);user-select:none}
+.seg label{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;text-align:center;padding:7px 4px;
+  border-radius:6px;cursor:pointer;font-weight:650;color:var(--muted);user-select:none;transition:background .12s,color .12s}
+.seg label small{font-size:11px;font-weight:500;line-height:1.25;opacity:.85}
+.seg label:hover{color:var(--ink)}
 .seg input{position:absolute;width:0;height:0;margin:0;opacity:0 !important;pointer-events:none}
-.seg label:has(input:checked){background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.seg label:has(input:checked){background:var(--accent);color:var(--accent-ink);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.seg label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.seg.choice label{font-size:14.5px}
+.seg.mini{padding:2px;gap:2px}
+.seg.mini label{padding:3px 11px;font-size:12.5px}
+.seg.off{opacity:.45}
+.seg.off label{cursor:default}
 .hint{font-size:12px;color:var(--muted);margin-top:6px;min-height:16px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
 .fld{display:flex;flex-direction:column;gap:3px;min-width:0}
@@ -1065,14 +1114,26 @@ main{display:flex;flex-direction:column;gap:16px;min-width:0}
 .stat .k{font-size:11.5px;color:var(--muted)}
 .stat .v{font-size:18px;font-weight:650;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   font-variant-numeric:tabular-nums}
-.chart{padding:12px 14px 8px}
-.chart-head{display:flex;align-items:center;gap:16px;font-size:12.5px;color:var(--muted);margin-bottom:6px}
-.chart-head b{color:var(--ink);font-size:13.5px}
+.chartbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.chartbar b{font-size:13.5px}
+.chartbar .lbl{font-size:12.5px;color:var(--muted)}
+.chartbar .spacer{flex:1}
+.chartbar select{width:auto;padding:5px 8px}
+.charts{display:grid;grid-template-columns:repeat(var(--cols,1),minmax(0,1fr));gap:12px}
+.charts-empty{padding:28px;text-align:center;color:var(--muted);border-style:dashed}
+.charts-empty[hidden]{display:none}
+.chart{padding:10px 14px 8px;min-width:0}
+.chart-head{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--muted);margin-bottom:6px;flex-wrap:wrap}
+.chart-head select{width:auto;padding:4px 7px;font-weight:650;color:var(--ink)}
+.chart-head .spacer{flex:1}
+.chart-head .del{padding:2px 9px;font-size:13px;color:var(--muted)}
+.chart-head .del:hover{color:var(--bad);border-color:var(--bad)}
 .key{display:inline-flex;align-items:center;gap:6px}
-.key i{display:inline-block;width:16px;height:0;border-top:2.5px solid var(--chart-bw)}
+.key i{display:inline-block;width:16px;height:0;border-top:2.5px solid var(--kc,var(--chart-bw))}
 .key.loss i{border-top:2px dashed var(--chart-loss)}
 .key[hidden]{display:none}
 .canvas-wrap{position:relative;height:330px}
+.charts.multi .canvas-wrap{height:240px}
 canvas{position:absolute;inset:0;width:100%;height:100%}
 .final{padding:10px 14px;font-weight:600;font-variant-numeric:tabular-nums}
 .final:empty{display:none}
@@ -1090,25 +1151,29 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   .layout{grid-template-columns:minmax(0,1fr);padding:12px 16px}
   header{padding:10px 16px}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .canvas-wrap{height:240px}
+  .charts{grid-template-columns:minmax(0,1fr)}
+  .canvas-wrap,.charts.multi .canvas-wrap{height:240px}
+  #colsctl,#colslbl{display:none}
 }
 </style>
 </head>
 <body>
 <header>
   <h1>iperf3 Traffic Generator</h1>
+  <span class="ver" id="ver"></span>
   <span class="meta" id="hostinfo">connecting&hellip;</span>
   <span class="spacer"></span>
   <span class="pill" id="status">Idle</span>
+  <button id="theme" type="button" title="Theme: Auto">&#9680;</button>
 </header>
 
 <div class="layout">
 <aside class="card">
  <fieldset id="form">
   <div class="sec">Role of this machine (<span id="hostname">Jetson</span>)</div>
-  <div class="seg">
-    <label><input type="radio" name="mode" value="client" checked>Client</label>
-    <label><input type="radio" name="mode" value="server">Server</label>
+  <div class="seg choice">
+    <label><input type="radio" name="mode" value="client" checked>Client<small>connects and runs the test</small></label>
+    <label><input type="radio" name="mode" value="server">Server<small>waits for a client</small></label>
   </div>
   <div class="hint" id="modehint"></div>
 
@@ -1122,9 +1187,9 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   </div>
 
   <div class="sec c-only-sec">Test</div>
-  <div class="seg c-only" id="protoseg">
-    <label><input type="radio" name="proto" value="TCP" checked>TCP</label>
-    <label><input type="radio" name="proto" value="UDP">UDP</label>
+  <div class="seg choice c-only" id="protoseg">
+    <label><input type="radio" name="proto" value="TCP" checked>TCP<small>max throughput, retransmits</small></label>
+    <label><input type="radio" name="proto" value="UDP">UDP<small>fixed rate, loss &amp; jitter</small></label>
   </div>
   <div class="grid2" style="margin-top:10px">
     <label class="fld c-only"><span>Bandwidth (-b)</span><input type="text" id="f_bw" placeholder="e.g. 14M, 0 = max"></label>
@@ -1165,13 +1230,20 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="card stat"><div class="k">TCP retransmits</div><div class="v" id="s_retr">&mdash;</div></div>
   </div>
 
-  <div class="card chart">
-    <div class="chart-head"><b>Bandwidth</b>
-      <span class="key"><i></i>Mbps</span>
-      <span class="key loss" id="losskey" hidden><i></i>packet loss %</span>
+  <div class="chartbar">
+    <b>Charts</b>
+    <select id="addtype" title="Chart type to add"></select>
+    <button id="addchart" type="button">+ Add chart</button>
+    <span class="spacer"></span>
+    <span class="lbl" id="colslbl">Per row</span>
+    <div class="seg mini" id="colsctl">
+      <label><input type="radio" name="cols" value="1" checked>1</label>
+      <label><input type="radio" name="cols" value="2">2</label>
+      <label><input type="radio" name="cols" value="3">3</label>
     </div>
-    <div class="canvas-wrap"><canvas id="chart"></canvas></div>
   </div>
+  <div class="charts" id="charts"></div>
+  <div class="card charts-empty" id="chartsempty" hidden>No charts. Press <b>+ Add chart</b>.</div>
 
   <div class="card final" id="final"></div>
 
@@ -1304,8 +1376,9 @@ async function poll() {
     for (const k of ["now","avg","min","max","loss","jitter","retr"]) $("#s_" + k).textContent = st.stats[k];
     $("#final").textContent = st.final;
     if (!online) { online = true; }
+    const statusChanged = st.status !== status;
     setStatus(st.status);
-    if (changed) draw();
+    if (changed || statusChanged) drawAll();
   } catch (e) {
     online = false;
     setStatus("offline");
@@ -1313,7 +1386,105 @@ async function poll() {
   setTimeout(poll, document.hidden ? 2000 : 500);
 }
 
-// ---------------- chart ----------------
+// ---------------- charts ----------------
+const CHART_TYPES = {
+  bw:     {title: "Bandwidth",       unit: "Mbps",    color: "--chart-bw",     get: p => p[2]},
+  loss:   {title: "Packet loss",     unit: "%",       color: "--chart-loss",   get: p => p[3], pct: true,
+           empty: "No data - UDP only, measured on the receiving side"},
+  jitter: {title: "Jitter",          unit: "ms",      color: "--chart-jitter", get: p => p[4],
+           empty: "No data - UDP only, measured on the receiving side"},
+  lost:   {title: "Lost packets",    unit: "packets", color: "--chart-lost",   get: p => p[3] === null ? null : p[5], bars: true,
+           empty: "No data - UDP only, measured on the receiving side"},
+  retr:   {title: "TCP retransmits", unit: "count",   color: "--chart-retr",   get: p => p[7] == null ? null : p[7], bars: true,
+           empty: "No data - TCP only, on the sending side (Linux)"},
+};
+const CHART_KEYS = Object.keys(CHART_TYPES);
+const MAX_CHARTS = 6, CHARTS_STORE = "iperf_web.charts";
+let chartCfg = {cols: 1, charts: [{id: 1, type: "bw"}]};
+let chartViews = [], chartObserver = null, drawQueued = false;
+
+function loadChartCfg() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CHARTS_STORE) || "null");
+    if (c && Array.isArray(c.charts)) {
+      const charts = c.charts.filter(x => x && CHART_TYPES[x.type]).slice(0, MAX_CHARTS)
+        .map((x, i) => ({id: i + 1, type: x.type}));
+      chartCfg = {cols: [1, 2, 3].includes(c.cols) ? c.cols : 1, charts};
+    }
+  } catch (e) {}
+}
+function saveChartCfg() {
+  try { localStorage.setItem(CHARTS_STORE, JSON.stringify(chartCfg)); } catch (e) {}
+}
+function nextChartId() { return chartCfg.charts.reduce((m, x) => Math.max(m, x.id), 0) + 1; }
+
+function typeSelect(selected) {
+  const sel = document.createElement("select");
+  for (const k of CHART_KEYS) sel.add(new Option(CHART_TYPES[k].title, k, false, k === selected));
+  return sel;
+}
+
+function renderCharts() {
+  const box = $("#charts");
+  if (chartObserver) chartObserver.disconnect();
+  box.textContent = "";
+  chartViews = [];
+  box.style.setProperty("--cols", Math.max(1, Math.min(chartCfg.cols, chartCfg.charts.length)));
+  box.classList.toggle("multi", chartCfg.cols > 1 && chartCfg.charts.length > 1);
+  for (const cfg of chartCfg.charts) {
+    const t = CHART_TYPES[cfg.type];
+    const card = document.createElement("div");
+    card.className = "card chart";
+    const head = document.createElement("div");
+    head.className = "chart-head";
+    const sel = typeSelect(cfg.type);
+    sel.title = "Change what this chart shows";
+    sel.onchange = () => { cfg.type = sel.value; saveChartCfg(); renderCharts(); };
+    const key = document.createElement("span");
+    key.className = "key";
+    key.style.setProperty("--kc", `var(${t.color})`);
+    key.innerHTML = "<i></i>";
+    key.append(t.unit);
+    const lossKey = document.createElement("span");
+    lossKey.className = "key loss";
+    lossKey.hidden = true;
+    lossKey.innerHTML = "<i></i>packet loss %";
+    const spacer = document.createElement("span");
+    spacer.className = "spacer";
+    const del = document.createElement("button");
+    del.type = "button"; del.className = "del"; del.title = "Remove this chart"; del.textContent = "✕";
+    del.onclick = () => {
+      chartCfg.charts = chartCfg.charts.filter(x => x !== cfg);
+      saveChartCfg(); renderCharts();
+    };
+    head.append(sel, key, lossKey, spacer, del);
+    const wrap = document.createElement("div");
+    wrap.className = "canvas-wrap";
+    const canvas = document.createElement("canvas");
+    wrap.appendChild(canvas);
+    card.append(head, wrap);
+    box.appendChild(card);
+    chartViews.push({cfg, canvas, lossKey});
+  }
+  $("#chartsempty").hidden = chartCfg.charts.length > 0;
+  $("#addchart").disabled = chartCfg.charts.length >= MAX_CHARTS;
+  $("#addchart").title = chartCfg.charts.length >= MAX_CHARTS ? `Up to ${MAX_CHARTS} charts` : "Add a chart";
+  const used = new Set(chartCfg.charts.map(x => x.type));
+  $("#addtype").value = CHART_KEYS.find(k => !used.has(k)) || "bw";
+  const colsInput = document.querySelector(`input[name=cols][value="${chartCfg.cols}"]`);
+  if (colsInput) colsInput.checked = true;
+  if (!chartObserver) chartObserver = new ResizeObserver(queueDraw);
+  box.querySelectorAll(".canvas-wrap").forEach(w => chartObserver.observe(w));
+  drawAll();
+}
+
+function queueDraw() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; drawAll(); });
+}
+function drawAll() { for (const v of chartViews) drawChart(v); }
+
 function niceCeil(x) {
   if (x <= 0) return 1;
   const e = Math.pow(10, Math.floor(Math.log10(x)));
@@ -1322,8 +1493,8 @@ function niceCeil(x) {
 }
 function fmt(v) { return v >= 100 || Number.isInteger(v) ? String(Math.round(v)) : v.toFixed(v < 1 ? 2 : 1); }
 
-function draw() {
-  const cv = $("#chart"), css = getComputedStyle(document.documentElement);
+function drawChart(view) {
+  const cv = view.canvas, t = CHART_TYPES[view.cfg.type], css = getComputedStyle(document.documentElement);
   const col = n => css.getPropertyValue(n).trim();
   const dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth, h = cv.clientHeight;
@@ -1332,50 +1503,91 @@ function draw() {
   const c = cv.getContext("2d");
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.clearRect(0, 0, w, h);
-  c.font = "11px Segoe UI, system-ui, sans-serif";
   const s = series;
-  const hasLoss = s.some(p => p[3] !== null);
-  $("#losskey").hidden = !hasLoss;
-  if (!s.length) {
+  const isBw = view.cfg.type === "bw";
+  const hasLoss = isBw && s.some(p => p[3] !== null);
+  view.lossKey.hidden = !hasLoss;
+  const message = text => {
     c.fillStyle = col("--axis"); c.textAlign = "center"; c.textBaseline = "middle";
     c.font = "13px Segoe UI, system-ui, sans-serif";
-    c.fillText(status === "listening" ? "Waiting for a client to connect…" : "Press Start to run a test", w / 2, h / 2);
+    const lines = [""];
+    for (const word of text.split(" ")) {  // wrap to the chart width
+      const tryLine = lines[lines.length - 1] ? lines[lines.length - 1] + " " + word : word;
+      if (c.measureText(tryLine).width > w - 24 && lines[lines.length - 1]) lines.push(word);
+      else lines[lines.length - 1] = tryLine;
+    }
+    lines.forEach((ln, i) => c.fillText(ln, w / 2, h / 2 + (i - (lines.length - 1) / 2) * 18));
+  };
+  if (!s.length) {
+    message(status === "listening" ? "Waiting for a client to connect…" : "Press Start to run a test");
     return;
   }
+  const vals = s.map(t.get);
+  const real = vals.filter(v => v !== null && v !== undefined);
+  if (!real.length) { message(t.empty || "No data"); return; }
+
+  c.font = "11px Segoe UI, system-ui, sans-serif";
+  const color = col(t.color);
   const ml = 54, mr = hasLoss ? 44 : 12, mt = 10, mb = 26;
   const pw = w - ml - mr, ph = h - mt - mb;
   const ivl = parseFloat(runParams.interval) || 1;
   const x0 = s[0][0], x1 = Math.max(s[s.length - 1][1], x0 + 10 * ivl);
-  const ymax = niceCeil(Math.max(...s.map(p => p[2])) * 1.1);
-  const X = t => ml + (t - x0) / (x1 - x0) * pw;
-  const Y = (v, top) => mt + ph - (v / top) * ph;
+  let ymax = niceCeil(Math.max(...real) * 1.1);
+  if (t.pct) ymax = Math.min(ymax, 100);
+  if (t.bars) ymax = Math.max(ymax, 5);
+  const X = v => ml + (v - x0) / (x1 - x0) * pw;
+  const Y = (v, top) => mt + ph - (Math.min(v, top) / top) * ph;
 
   c.lineWidth = 1;
   c.textBaseline = "middle";
   for (let i = 0; i <= 5; i++) {
     const yv = ymax * i / 5, y = Math.round(Y(yv, ymax)) + .5;
     c.strokeStyle = col("--grid"); c.beginPath(); c.moveTo(ml, y); c.lineTo(ml + pw, y); c.stroke();
-    c.fillStyle = col("--axis"); c.textAlign = "right"; c.fillText(fmt(yv), ml - 8, y);
+    c.fillStyle = col("--axis"); c.textAlign = "right"; c.fillText(fmt(yv) + (t.pct ? "%" : ""), ml - 8, y);
     if (hasLoss) { c.fillStyle = col("--chart-loss"); c.textAlign = "left"; c.fillText(20 * i + "%", ml + pw + 8, y); }
   }
   const xstep = niceCeil((x1 - x0) / 8);
   c.textAlign = "center"; c.textBaseline = "top"; c.fillStyle = col("--axis");
-  for (let t = Math.ceil(x0 / xstep) * xstep; t <= x1 + 1e-9; t += xstep) {
-    c.fillText(fmt(t) + "s", X(t), mt + ph + 7);
+  for (let tt = Math.ceil(x0 / xstep) * xstep; tt <= x1 + 1e-9; tt += xstep) {
+    c.fillText(fmt(tt) + "s", X(tt), mt + ph + 7);
   }
   c.save(); c.translate(13, mt + ph / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.textBaseline = "middle";
-  c.fillText("Mbps", 0, 0); c.restore();
+  c.fillText(t.unit, 0, 0); c.restore();
 
-  // bandwidth area + line
-  c.beginPath();
-  s.forEach((p, i) => { const x = X(p[1]), y = Y(p[2], ymax); i ? c.lineTo(x, y) : c.moveTo(x, y); });
-  c.lineTo(X(s[s.length - 1][1]), mt + ph); c.lineTo(X(s[0][1]), mt + ph); c.closePath();
-  c.fillStyle = col("--chart-fill"); c.fill();
-  c.beginPath();
-  s.forEach((p, i) => { const x = X(p[1]), y = Y(p[2], ymax); i ? c.lineTo(x, y) : c.moveTo(x, y); });
-  c.strokeStyle = col("--chart-bw"); c.lineWidth = 2; c.lineJoin = "round"; c.stroke();
-  const last = s[s.length - 1];
-  c.beginPath(); c.arc(X(last[1]), Y(last[2], ymax), 3.5, 0, 7); c.fillStyle = col("--chart-bw"); c.fill();
+  if (t.bars) {
+    // one bar per interval (counts)
+    c.fillStyle = color;
+    s.forEach((p, i) => {
+      const v = vals[i];
+      if (v === null || v === undefined || v <= 0) return;
+      const xa = X(p[0]), xb = X(p[1]);
+      const bw = Math.max(1, (xb - xa) * 0.7), y = Y(v, ymax);
+      c.fillRect(xa + (xb - xa - bw) / 2, y, bw, mt + ph - y);
+    });
+    return;
+  }
+
+  // line (broken where there is no value) + light area under it
+  const segments = [];
+  let cur = [];
+  s.forEach((p, i) => {
+    const v = vals[i];
+    if (v === null || v === undefined) { if (cur.length) segments.push(cur); cur = []; return; }
+    cur.push([X(p[1]), Y(v, ymax)]);
+  });
+  if (cur.length) segments.push(cur);
+  for (const seg of segments) {
+    c.beginPath();
+    seg.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y));
+    c.lineTo(seg[seg.length - 1][0], mt + ph); c.lineTo(seg[0][0], mt + ph); c.closePath();
+    if (isBw) { c.fillStyle = col("--chart-fill"); c.fill(); }
+    else { c.globalAlpha = 0.12; c.fillStyle = color; c.fill(); c.globalAlpha = 1; }
+    c.beginPath();
+    seg.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y));
+    c.strokeStyle = color; c.lineWidth = 2; c.lineJoin = "round"; c.stroke();
+  }
+  const lastSeg = segments[segments.length - 1], last = lastSeg[lastSeg.length - 1];
+  c.beginPath(); c.arc(last[0], last[1], 3.5, 0, 7); c.fillStyle = color; c.fill();
 
   if (hasLoss) {
     c.beginPath(); let started = false;
@@ -1386,6 +1598,26 @@ function draw() {
     }
     c.setLineDash([5, 3]); c.strokeStyle = col("--chart-loss"); c.lineWidth = 1.5; c.stroke(); c.setLineDash([]);
   }
+}
+
+// ---------------- theme ----------------
+const THEMES = {
+  auto:  {icon: "◐", label: "Auto (follows the system)", next: "light"},
+  light: {icon: "☀", label: "Light", next: "dark"},
+  dark:  {icon: "☾", label: "Dark", next: "auto"},
+};
+function currentTheme() { return document.documentElement.dataset.theme || "auto"; }
+function showTheme() {
+  const t = THEMES[currentTheme()] || THEMES.auto;
+  $("#theme").textContent = t.icon;
+  $("#theme").title = `Theme: ${t.label}. Click to change`;
+}
+function setTheme(name) {
+  if (name === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = name;
+  try { localStorage.setItem("iperf_web.theme", name); } catch (e) {}
+  showTheme();
+  drawAll();
 }
 
 // ---------------- files ----------------
@@ -1419,6 +1651,16 @@ async function init() {
   const about = $("#about");
   about.innerHTML = "";
   const line = (k, v) => { const d = document.createElement("div"); d.innerHTML = `<b></b> `; d.firstChild.textContent = k; d.append(v); about.appendChild(d); };
+  const av = info.app_version || {};
+  if (av.version && av.version !== "unknown") {
+    $("#ver").textContent = "v" + av.version + (av.dev ? " dev" : "");
+    const tip = [];
+    if (av.commit) tip.push("commit " + av.commit);
+    if (av.changes === "uncommitted") tip.push("with uncommitted changes");
+    if (av.dev) tip.push("running from the repo, not deployed");
+    $("#ver").title = "Version " + av.version + (tip.length ? " (" + tip.join(", ") + ")" : "");
+  }
+  line("Version:", (av.version || "unknown") + (av.commit ? ` (commit ${av.commit}${av.changes === "uncommitted" ? ", uncommitted changes" : ""})` : "") + (av.dev ? " (dev)" : ""));
   line("iperf3:", info.version + (info.live ? "" : " (output may appear only at the end)"));
   if (info.ips.length) line("This page:", info.ips.map(x => `http://${x[1]}:${info.web_port}`).join("  "));
 
@@ -1441,16 +1683,31 @@ async function init() {
   $("#clear").onclick = () => { $("#log").textContent = ""; logStore = []; };
   $("#savelog").onclick = () => download(`iperf3_log_${stamp()}.txt`, logStore.join("\r\n") + "\r\n", "text/plain");
   $("#csv").onclick = () => {
-    const rows = ["start_s,end_s,bandwidth_mbps,loss_pct,jitter_ms,lost,total"];
+    const rows = ["start_s,end_s,bandwidth_mbps,loss_pct,jitter_ms,lost,total,tcp_retransmits"];
     for (const p of series) rows.push([p[0], p[1], p[2], p[3] === null ? "" : p[3].toFixed(3),
-      p[4] === null ? "" : p[4].toFixed(3), p[3] === null ? "" : p[5], p[3] === null ? "" : p[6]].join(","));
+      p[4] === null ? "" : p[4].toFixed(3), p[3] === null ? "" : p[5], p[3] === null ? "" : p[6],
+      p[7] == null ? "" : p[7]].join(","));
     download(`iperf3_data_${stamp()}.csv`, rows.join("\r\n") + "\r\n", "text/csv");
   };
-  new ResizeObserver(() => draw()).observe($(".canvas-wrap"));
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
-  updateMode(); schedulePreview(); draw();
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll);
+  updateMode(); schedulePreview();
   poll();
 }
+
+// Theme and charts work even before the Jetson answers.
+showTheme();
+$("#theme").onclick = () => setTheme(THEMES[currentTheme()].next);
+for (const k of CHART_KEYS) $("#addtype").add(new Option(CHART_TYPES[k].title, k));
+$("#addchart").onclick = () => {
+  if (chartCfg.charts.length >= MAX_CHARTS) return;
+  chartCfg.charts.push({id: nextChartId(), type: $("#addtype").value || "bw"});
+  saveChartCfg(); renderCharts();
+};
+document.querySelectorAll("input[name=cols]").forEach(el => el.addEventListener("change", () => {
+  chartCfg.cols = parseInt(el.value, 10) || 1; saveChartCfg(); renderCharts();
+}));
+loadChartCfg();
+renderCharts();
 init();
 </script>
 </body>
