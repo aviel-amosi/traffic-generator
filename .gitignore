@@ -8,3 +8,7 @@ __pycache__/
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# Result of the last setup_network.bat run (local to each PC)
+iperf_web/windows/last_run.json
+iperf_web/windows/logs/

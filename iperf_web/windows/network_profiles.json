@@ -1,0 +1,29 @@
+{
+  "management": {
+    "note": "Fixed addresses on the direct cable, present in every profile. setup_network.bat reaches the Jetson through them.",
+    "prefix": 24,
+    "pc": "10.99.0.1",
+    "jetson": "10.99.0.2"
+  },
+  "profiles": {
+    "lan": {
+      "description": "Direct cable PC <-> Jetson",
+      "confirmed": true,
+      "move_cables": false,
+      "mtu": null,
+      "pc":     { "ip": "192.168.1.180", "prefix": 24, "routes": [] },
+      "jetson": { "ip": "192.168.1.100", "prefix": 24, "routes": [] }
+    },
+    "rf": {
+      "description": "PC -> GDT ~~ radio ~~ ADT -> Jetson",
+      "confirmed": false,
+      "note": "Values read from a hand sketch - confirm the PC IP, the GDT IP (via) and the ADT IP (via), then set confirmed to true.",
+      "move_cables": true,
+      "mtu": null,
+      "pc":     { "ip": "172.25.1.10", "prefix": 24,
+                  "routes": [ { "to": "192.168.168.0/24", "via": "172.25.1.254" } ] },
+      "jetson": { "ip": "192.168.168.100", "prefix": 24,
+                  "routes": [ { "to": "172.25.1.0/24", "via": "192.168.168.7" } ] }
+    }
+  }
+}
