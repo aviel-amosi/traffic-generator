@@ -343,15 +343,32 @@ def ssh(cmd, timeout=90):
                           encoding="utf-8", errors="replace", timeout=timeout)
 
 
-def jetson_chromium():
+def management_address():
+    """The Jetson's management address on the direct cable (network_profiles.json), present in every profile."""
     try:
-        r = ssh("command -v chromium-browser", timeout=15)
-        return r.stdout.strip() if r.returncode == 0 else ""
+        with open(os.path.join(HERE, "..", "windows", "network_profiles.json"), encoding="utf-8") as f:
+            return json.load(f)["management"]["jetson"]
     except Exception:
-        return ""
+        return "10.99.0.2"
 
 
-@unittest.skipUnless(shutil.which("ssh") and jetson_chromium(), "Jetson not reachable over SSH (alias '%s')" % JETSON)
+def jetson_chromium():
+    # The alias points to the LAN address. When the PC is set to another profile (RF), the Jetson still
+    # answers at the management address, like setup_network.bat uses it.
+    for extra in ([], ["-o", "HostName=" + management_address(), "-o", "StrictHostKeyChecking=accept-new"]):
+        try:
+            r = subprocess.run(["ssh"] + SSH_OPTS + extra + [JETSON, "command -v chromium-browser"],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               encoding="utf-8", errors="replace", timeout=15)
+        except Exception:
+            continue
+        if r.returncode == 0 and r.stdout.strip():
+            SSH_OPTS.extend(extra)   # ssh() and scp use the address that answered
+            return r.stdout.strip()
+    return ""
+
+
+@unittest.skipUnless(shutil.which("ssh") and jetson_chromium(), "Jetson not reachable over SSH (alias '%s', also tried %s)" % (JETSON, management_address()))
 class TestJetsonBrowser(unittest.TestCase):
     """The selected option must be visibly marked in the Jetson's own Chromium."""
 
