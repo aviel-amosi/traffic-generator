@@ -8,7 +8,8 @@
 #   deploy_jetson.bat -Tool iperf_web    -> only one tool: iperf_web or video_stream
 #   deploy_jetson.bat -Force             -> copy even when the Jetson is already up to date
 #
-# Needs the passwordless 'jetson' SSH alias (video_stream\windows\setup_ssh.bat creates it).
+# Needs the passwordless 'jetson' SSH alias (video_stream\windows\setup_ssh.bat creates it). When the
+# alias does not answer (the PC is set to RF), the Jetson's management address is used instead.
 
 param(
     [switch]$Status,
@@ -103,9 +104,20 @@ if ($changes -eq "uncommitted") { $localText += ", with uncommitted changes" }
 Say "  This folder: $localText)"
 
 # ---------------------------------------------------------------- connect
+# The alias points to the LAN address. When the PC is set to another profile (RF), the Jetson still
+# answers at the management address on the direct cable, like setup_network.bat uses it.
+$mgmt = "10.99.0.2"
+try { $mgmt = (Get-Content (Join-Path $repo "iperf_web\windows\network_profiles.json") -Raw | ConvertFrom-Json).management.jetson } catch { }
+$viaOpts = @()
 & ssh @sshOpts $Target "mkdir -p .deploy_tools" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    Fail "Cannot reach the Jetson over SSH ('$Target'). Check the cable (ping 192.168.1.100) and run video_stream\windows\setup_ssh.bat once."
+    $viaOpts = @("-o", "HostName=$mgmt", "-o", "StrictHostKeyChecking=accept-new")
+    & ssh @sshOpts @viaOpts $Target "mkdir -p .deploy_tools" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Fail "Cannot reach the Jetson over SSH ('$Target', also tried the management address $mgmt). Check the cable and run video_stream\windows\setup_ssh.bat once."
+    }
+    $sshOpts += $viaOpts
+    Say "  Jetson: reached at the management address $mgmt ('$Target' did not answer)"
 }
 & scp -q @sshOpts (Join-Path $PSScriptRoot "jetson_side.sh") "${Target}:$remoteTool" 2>$null
 if ($LASTEXITCODE -ne 0) { Fail "Could not copy jetson_side.sh to the Jetson." }
@@ -189,7 +201,7 @@ if ($tools.Name -contains "iperf_web" -and ($changed["iperf_web"] -or $Restart))
     Say ""
     if ($Restart) {
         Say "  Restarting iperf_web. Type the Jetson password for sudo if asked:" "Cyan"
-        & ssh -t -o ConnectTimeout=5 -o LogLevel=ERROR $Target "bash $remoteTool restart '$IperfWebDir'"
+        & ssh -t -o ConnectTimeout=5 -o LogLevel=ERROR @viaOpts $Target "bash $remoteTool restart '$IperfWebDir'"
         if ($LASTEXITCODE -ne 0) { Fail "  Restart failed (see above)." }
     } elseif ($run -ne "RUNNING no") {
         Say "  iperf_web is running the OLD code until it is restarted. Either:" "Yellow"
