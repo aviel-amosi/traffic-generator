@@ -200,7 +200,7 @@ if ($tools.Name -contains "iperf_web" -and ($changed["iperf_web"] -or $Restart))
     }
 }
 if ($changed["video_stream"]) {
-    Say "  video_stream: the next jetson_receiver.bat run uses the version now on the Jetson."
+    Say "  video_stream: the next jetson_receiver.bat / jetson_sender.bat run uses the version now on the Jetson."
 }
 
 Finish 0

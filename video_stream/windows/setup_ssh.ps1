@@ -81,11 +81,14 @@ Write-Host ""
 Write-Host "[3/3] Copying the Jetson scripts to ~/video_stream"
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) "jetson"
 ssh -o BatchMode=yes -o LogLevel=ERROR jetson "mkdir -p ~/video_stream"
-scp -q -o BatchMode=yes "$src\video_rx.py" "$src\run_receiver.sh" "jetson:video_stream/"
+$files = @(Get-ChildItem -Path $src -File | Where-Object { $_.Extension -in @(".py", ".sh") } | ForEach-Object { $_.FullName })
+scp -q -o BatchMode=yes $files "jetson:video_stream/"
 if ($LASTEXITCODE -ne 0) { Stop-Setup "  Copy failed." }
 ssh -o BatchMode=yes -o LogLevel=ERROR jetson "sed -i 's/\r$//' ~/video_stream/*.sh ~/video_stream/*.py; chmod +x ~/video_stream/*.sh ~/video_stream/*.py"
 Write-Host "  OK" -ForegroundColor Green
 
 Write-Host ""
-Write-Host "Done. Each test: jetson_receiver.bat, then stream_video.bat." -ForegroundColor Cyan
+Write-Host "Done. Each test:" -ForegroundColor Cyan
+Write-Host "  PC -> Jetson:  jetson_receiver.bat, then stream_video.bat" -ForegroundColor Cyan
+Write-Host "  Jetson -> PC:  pc_receiver.bat, then jetson_sender.bat" -ForegroundColor Cyan
 Read-Host "Press Enter to close"

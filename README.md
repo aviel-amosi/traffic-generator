@@ -6,7 +6,7 @@
 | תיקייה | מה זה | מדריך |
 |---|---|---|
 | [`iperf_web/`](iperf_web/) | בדיקות iperf3 (TCP/UDP, DSCP, רוחב פס) מממשק web שרץ על ה-Jetson | [iperf_web/README.md](iperf_web/README.md) |
-| [`video_stream/`](video_stream/) | הזרמת וידאו PC → Jetson ב-RTP עם מדדי אובדן וסדר בזמן אמת | [video_stream/README.md](video_stream/README.md) |
+| [`video_stream/`](video_stream/) | הזרמת וידאו בשני הכיוונים (PC → Jetson ו-Jetson → PC) ב-RTP, עם מדדי אובדן וסדר בזמן אמת | [video_stream/README.md](video_stream/README.md) |
 
 בכל תיקייה יש `windows\` (מה שרץ על ה-PC) ו-`jetson/` (מה שמועתק ל-Jetson).
 
@@ -35,7 +35,7 @@ deploy\deploy_jetson.bat -Tool iperf_web # רק כלי אחד: iperf_web או vi
 
 **iperf_web** ממשיך להריץ את הקוד הישן עד שמפעילים אותו מחדש. אפשר להריץ עם `-Restart`, או בטרמינל של ה-Jetson: Ctrl+C ואז `sudo bash run_web.sh`.
 עם `-Restart` השרת עולה ברקע, בלי חלון טרמינל, והפלט שלו נכתב ל-`/tmp/iperf_web.log` ב-Jetson. אם הוגדר כשירות (`install_autostart.sh`), מופעל מחדש השירות.
-**video_stream** לא צריך הפעלה מחדש: ההרצה הבאה של `jetson_receiver.bat` כבר משתמשת בגרסה החדשה.
+**video_stream** לא צריך הפעלה מחדש: ההרצה הבאה של `jetson_receiver.bat` או `jetson_sender.bat` כבר משתמשת בגרסה החדשה.
 
 ## גרסאות
 

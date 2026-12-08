@@ -1,23 +1,36 @@
-# הזרמת וידאו PC → Jetson, עם מדדים בזמן אמת
+# הזרמת וידאו בין PC ל-Jetson, בשני הכיוונים, עם מדדים בזמן אמת
 
-סרטון מה-PC עובר ב-RTP ל-Jetson, מפוענח שם במפענח החומרה ומוצג על המסך של ה-Jetson. במקביל, חלון ב-PC מציג פעם בשנייה את המדדים החשובים: כמה וידאו מגיע, כמה חבילות אבדו, כמה הגיעו לא בסדר, כמה פריימים בשנייה מפוענחים, ומה מצב כרטיס הרשת, המעבד והטמפרטורה ב-Jetson.
+שני כיוונים, באותו פורמט (MPEG-TS בתוך RTP, פורט UDP 5004):
 
-הכול מופעל מה-PC. ל-Jetson לא צריך להתחבר ידנית.
+- **PC → Jetson:** סרטון מה-PC מפוענח במפענח החומרה של ה-Jetson ומוצג על המסך שלו.
+- **Jetson → PC:** ה-Jetson שולח קובץ וידאו, מצלמת CSI, מצלמת USB או תבנית בדיקה. כשצריך, הוא מקודד במקודד החומרה שלו. ה-PC מציג את הווידאו בחלון.
+
+בשני הכיוונים יש חלון מדדים שמתעדכן פעם בשנייה: כמה וידאו מגיע, כמה חבילות אבדו, כמה הגיעו לא בסדר, כמה פריימים בשנייה, ומה מצב המעבד והטמפרטורה ב-Jetson.
+
+הכול מופעל מה-PC. ל-Jetson לא צריך להתחבר ידנית, אבל אפשר להפעיל את השולח גם ישירות ב-Jetson (ראה [הפעלה ישירות ב-Jetson](#הפעלה-ישירות-ב-jetson)).
 
 ```
  PC (Windows) 192.168.1.180                          Jetson 192.168.1.100
  ┌───────────────────────────────┐   כבל LAN   ┌──────────────────────────────────────┐
+ │ כיוון 1: PC → Jetson          │             │                                      │
  │ stream_video.bat              │             │ video_rx.py                          │
  │   ffmpeg ── RTP/UDP:5004 ─────────────────────▶ סופר אובדן/סדר ─▶ GStreamer ─▶ מסך │
  │ jetson_receiver.bat           │             │   (rtpjitterbuffer + nvv4l2decoder)  │
  │   ◀── מדדים כל שנייה ── SSH ──────────────────── מדדים: NIC, CPU, טמפ'             │
+ │                               │             │                                      │
+ │ כיוון 2: Jetson → PC          │             │                                      │
+ │ pc_receiver.bat               │             │ video_tx.py                          │
+ │   pc_video_rx.py ◀── RTP/UDP:5004 ───────────── GStreamer: קובץ / מצלמה / תבנית   │
+ │   סופר אובדן/סדר ─▶ ffplay    │             │   (nvv4l2h264enc כשמקודדים)          │
+ │ jetson_sender.bat             │             │                                      │
+ │   ◀── מדדים כל שנייה ── SSH ──────────────────── מדדים: קצב, fps, CPU, טמפ'         │
  └───────────────────────────────┘             └──────────────────────────────────────┘
 ```
 
 | תיקייה | מה יש בה |
 |---|---|
-| `windows\` | `setup_ssh.bat` (הגדרה ראשונה), `jetson_receiver.bat` (מקבל + מדדים), `stream_video.bat` (שולח) |
-| `jetson/` | `video_rx.py`, `run_receiver.sh`. מועתקים ל-Jetson אוטומטית על ידי `setup_ssh.bat` |
+| `windows\` | `setup_ssh.bat` (הגדרה ראשונה)<br>כיוון 1: `jetson_receiver.bat` (מקבל ב-Jetson + מדדים), `stream_video.bat` (שולח מה-PC)<br>כיוון 2: `pc_receiver.bat` (מקבל ב-PC + חלון וידאו + מדדים), `jetson_sender.bat` (שולח מה-Jetson + מדדים) |
+| `jetson/` | `video_rx.py` + `run_receiver.sh` (מקבל), `video_tx.py` + `run_sender.sh` (שולח). מועתקים ל-Jetson על ידי `setup_ssh.bat` או `deploy\deploy_jetson.bat` |
 
 ---
 
@@ -34,14 +47,18 @@
 
 מכאן והלאה `ssh jetson` עובד בלי סיסמה.
 
+**לכיוון Jetson → PC צריך גם:**
+- **Python 3** ב-PC (`winget install --id Python.Python.3.12 -e`). ‏`ffplay`, שמציג את הווידאו, מגיע עם ffmpeg.
+- **כלל Firewall** שמאפשר UDP 5004 נכנס, אחרת Windows חוסם את הווידאו והמקבל מראה רק `NO INPUT`. ‏`iperf_web\windows\setup_network.bat` מוסיף אותו, וגם `pc_receiver.bat` מציע להוסיף אותו בהרצה הראשונה. בשתי הדרכים צריך לאשר הרשאות מנהל פעם אחת. שם הכלל: `video_stream UDP 5004`.
+
 ### צד Jetson
-אין מה לעשות. GStreamer ומפענח החומרה כבר כלולים ב-JetPack. צריך רק מסך מחובר ומשתמש `nvidia` מחובר לשולחן העבודה.
+אין מה לעשות. GStreamer, מפענח החומרה, מקודד החומרה ו-python3-gi כבר כלולים ב-JetPack. כדי לראות וידאו על ה-Jetson צריך מסך מחובר ומשתמש `nvidia` מחובר לשולחן העבודה. כדי לשלוח ממצלמה, המצלמה צריכה להיות מחוברת.
 
 > אחרי שינוי בקבצים שבתיקייה `jetson/`, מריצים שוב את `setup_ssh.bat` כדי להעתיק אותם מחדש.
 
 ---
 
-## הרצה (כל פעם)
+## הרצה, כיוון 1: PC → Jetson
 
 | # | איפה | מה עושים | מה רואים |
 |---|---|---|---|
@@ -68,6 +85,62 @@
 .\jetson_receiver.bat -Sink fakesink
 ```
 `-Codec h265` מתאים לסרטון H.265 במצב copy. ‏`-Sink fakesink` מתאים כשאין מסך ל-Jetson: הווידאו מפוענח והמדדים נספרים, אבל לא מוצגים.
+
+---
+
+## הרצה, כיוון 2: Jetson → PC
+
+| # | איפה | מה עושים | מה רואים |
+|---|---|---|---|
+| 1 | PC | לוחצים פעמיים על **`pc_receiver.bat`** | חלון עם שורת מדדים כל שנייה, ובהתחלה `NO INPUT`. נפתח גם חלון וידאו ריק |
+| 2 | PC | לוחצים פעמיים על **`jetson_sender.bat`** ובוחרים מקור (ראה למטה) | שורת מדדים של ה-Jetson כל שנייה. אחרי שנייה או שתיים הווידאו מופיע בחלון ב-PC |
+| 3 | PC (אופציונלי) | עומס: `start_server.bat`, ואז בדף `http://192.168.1.100:8080` בוחרים UDP **בלי** Reverse (ה-Jetson שולח) | בחלון המקבל רואים איך העומס משפיע על הווידאו |
+| 4 | PC | עוצרים: Ctrl+C בחלון השולח, ואז Ctrl+C בחלון המקבל | כל חלון מדפיס **סיכום**. מספר החבילות שנשלחו צריך להיות שווה למספר שהתקבלו |
+
+**המקורות ש-`jetson_sender.bat` מציע:**
+- **`1` קובץ מה-PC:** בוחרים קובץ, והוא מועתק ל-`~/video_stream/videos` ב-Jetson. בפעם הבאה, אם הקובץ כבר שם באותו גודל, הוא לא מועתק שוב. הקובץ מתנגן בלולאה, והזרם לא מתחיל מחדש בין סיבוב לסיבוב: מספרי הרצף ושעון הזרם ממשיכים.
+- **`2` קובץ שכבר נמצא ב-Jetson:** בוחרים מספר מהרשימה של `~/video_stream/videos`, או מקלידים נתיב מלא.
+- **`3` מצלמת CSI** (`nvarguscamerasrc`), ו-**`4` מצלמת USB** (`v4l2src`, בוחרים `/dev/videoN` מהרשימה): מקודדים במקודד החומרה, עם Keyframe כל שנייה.
+- **`5` תבנית בדיקה:** פסי צבע עם שעון רץ. לא צריך קובץ או מצלמה, ועל השעון רואים מיד אם התמונה נתקעת.
+
+לקובץ יש שני מצבים, כמו בכיוון 1:
+- **`1` / `copy`:** שולחים את הקובץ כמו שהוא, H.264 או H.265, עם ה-Keyframes של הקובץ.
+- **`2` / `encode`:** מפענחים ומקודדים מחדש במקודד החומרה של ה-Jetson, עם Keyframe כל שנייה. הקצב נקבע עם `-Bitrate` (ברירת המחדל: 4M).
+
+**הרצה משורת הפקודה** (מתוך התיקייה `windows`):
+```powershell
+.\jetson_sender.bat -Source file -Video "C:\path\video.mp4" -Mode copy
+```
+```powershell
+.\jetson_sender.bat -Source jetsonfile -JetsonFile "~/video_stream/videos/video.mp4" -Mode encode -Bitrate 2M
+```
+```powershell
+.\jetson_sender.bat -Source csi -Size 1920x1080 -Fps 30 -Bitrate 8M
+```
+```powershell
+.\jetson_sender.bat -Source usb -Device /dev/video0 -Size 640x480 -UsbFormat mjpeg
+```
+```powershell
+.\jetson_sender.bat -Source test -Dscp 46
+```
+```powershell
+.\pc_receiver.bat -NoVideo
+```
+`-UsbFormat mjpeg` מתאים למצלמות USB ששולחות רק MJPEG ברזולוציות גבוהות. ‏`-Once` מנגן קובץ פעם אחת בלי לולאה. ‏`-Codec h265` מקודד ל-H.265. ‏`-NoVideo` במקבל סופר בלי לפתוח חלון וידאו.
+
+**אפשר להריץ את שני הכיוונים בו-זמנית:** כל צד מקבל בפורט 5004 שלו, ולכן אין התנגשות.
+
+### הפעלה ישירות ב-Jetson
+אפשר להפעיל את השולח גם מטרמינל ב-Jetson, בלי ה-PC:
+```bash
+~/video_stream/run_sender.sh --file ~/video_stream/videos/clip.mp4
+~/video_stream/run_sender.sh --file clip.mp4 --mode encode --bitrate 2M
+~/video_stream/run_sender.sh --source csi --width 1920 --height 1080 --fps 30
+~/video_stream/run_sender.sh --source usb --device /dev/video0 --usb-format mjpeg
+~/video_stream/run_sender.sh --source test --host 192.168.1.180
+~/video_stream/run_sender.sh --help
+```
+כשמפעילים מ-SSH, הווידאו נשלח אוטומטית למחשב שממנו התחברו. אחרת הוא נשלח ל-`192.168.1.180`, ואפשר לשנות את הכתובת עם `--host`.
 
 ---
 
@@ -117,6 +190,34 @@ frame=  263 fps= 17 q=-1.0 size=    1224KiB time=00:00:16.43 bitrate= 610.2kbits
 | `bitrate` | הקצב שנשלח בפועל |
 | `speed` | **בערך 1x**. ערך מתחת ל-1x אומר שה-PC לא עומד בקצב, בדרך כלל במצב gop1 עם Bitrate גבוה |
 
+### חלון המקבל ב-PC (`pc_receiver.bat`)
+דוגמה מבדיקה עם תבנית הבדיקה (‏1280x720@30, ‏4M):
+```
+time      in-Mbps  pkt/s  lost(+/total)   reorder(+/total)  fps   keyfr  video
+11:20:44     3.96    373  +0/0            +0/0              30    1      on
+```
+| עמודה | מה היא מראה | ערך תקין |
+|---|---|---|
+| `in-Mbps` / `pkt/s` | וידאו שמגיע ל-PC | בערך הקצב שה-Jetson שולח (`out-Mbps` בחלון השולח). ‏`NO INPUT`: השולח לא רץ, או שה-Firewall חוסם |
+| `lost` / `reorder` | כמו במקבל של ה-Jetson: חבילות שלא הגיעו / שהגיעו לא בסדר | `+0` |
+| `fps` | פריימים שהגיעו בשנייה (נספרים בתוך ה-MPEG-TS) | כמו המקור |
+| `keyfr` | Keyframes שהגיעו בשנייה | במצב encode, במצלמה ובתבנית: 1 |
+| `video` | חלון הווידאו (ffplay) | `on`. ‏`closed`: החלון נסגר והספירה ממשיכה |
+
+### חלון השולח ב-Jetson (`jetson_sender.bat`)
+```
+time      out-Mbps  pkt/s  fps    keyfr  loops  eth-tx-Mbps  tx-drop  CPU   temp
+18:50:48      4.08    384  30     1      0      4.2          +0        35%  43.0C
+```
+| עמודה | מה היא מראה | ערך תקין |
+|---|---|---|
+| `out-Mbps` / `pkt/s` | הווידאו שה-Jetson שולח | `NOT SENDING`: המקור לא מייצר וידאו |
+| `fps` / `keyfr` | פריימים / Keyframes שנשלחו בשנייה | כמו המקור. צהוב: פחות מ-80% מהקצב הצפוי |
+| `loops` | כמה פעמים הקובץ התחיל מההתחלה | גדל בסוף כל סיבוב |
+| `eth-tx-Mbps` | כל מה שה-Jetson שולח בכבל: וידאו, ועומס iperf אם יש | בערך `out-Mbps` כשאין עומס |
+| `tx-drop` | חבילות שה-Jetson לא הצליח לשלוח | `+0` |
+| `CPU` / `temp` | עומס המעבד והטמפרטורה ב-Jetson | בבדיקה: 25–40%, ‏42–44°C |
+
 ---
 
 ## ממצאים מהבדיקות (3/12/2026)
@@ -140,6 +241,12 @@ frame=  263 fps= 17 q=-1.0 size=    1224KiB time=00:00:16.43 bitrate= 610.2kbits
 | `not-negotiated` או `fps` נשאר `-` | הקודק לא מתאים. ‏H.265 צריך `-Codec h265`, או לשלוח במצב `gop1` |
 | `speed` מתחת ל-1x בשולח | מורידים את `-Bitrate` או עוברים למצב `copy` |
 | הקובץ `iperf3.exe` לא מגיב (`unable to read from stream socket`) | סוגרים את `start_server.bat` ופותחים אותו מחדש |
+| `pc_receiver.bat` מראה `NO INPUT` כל הזמן, והשולח מראה שהוא שולח | ה-Firewall חוסם. מריצים שוב את `pc_receiver.bat` ומאשרים את הוספת הכלל, או מריצים `setup_network.bat` |
+| `Cannot listen on UDP port 5004` ב-PC | מקבל אחר כבר רץ ב-PC. סוגרים את החלון שלו |
+| `video_tx.py is missing` | מריצים `setup_ssh.bat` או `deploy\deploy_jetson.bat -Tool video_stream` |
+| `Nothing was sent ... No cameras available` | מצלמת ה-CSI לא מחוברת או לא מזוהה |
+| מצלמת USB: `not-negotiated`, או `Nothing was sent` | המצלמה לא תומכת ברזולוציה או בקצב שנבחרו. מנסים `-UsbFormat mjpeg` או `-Size 640x480` |
+| חלון הווידאו ב-PC פתוח אבל שחור | מחכים ל-Keyframe הבא: בעד שנייה במצבים encode, מצלמה ותבנית, ובמצב copy לפי הקובץ |
 
 ---
 
@@ -151,4 +258,12 @@ gst-launch-1.0 udpsrc port=5004 caps="application/x-rtp, media=video, clock-rate
 **PC, השולח:**
 ```powershell
 ffmpeg -re -stream_loop -1 -i "C:\path\video.mp4" -an -c copy -f rtp_mpegts "rtp://192.168.1.100:5004?pkt_size=1328"
+```
+**Jetson, שולח תבנית בדיקה ל-PC:**
+```bash
+gst-launch-1.0 videotestsrc is-live=true ! video/x-raw,width=1280,height=720,framerate=30/1,format=I420 ! nvvidconv ! "video/x-raw(memory:NVMM),format=I420" ! nvv4l2h264enc bitrate=4000000 iframeinterval=30 insert-sps-pps=true ! h264parse config-interval=-1 ! mpegtsmux alignment=7 ! rtpmp2tpay pt=33 mtu=1328 ! udpsink host=192.168.1.180 port=5004
+```
+**PC, מקבל ומציג:**
+```powershell
+ffplay -fflags nobuffer -flags low_delay rtp://0.0.0.0:5004
 ```
