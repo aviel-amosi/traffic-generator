@@ -1,5 +1,8 @@
 @echo off
-rem iperf3 server for the Jetson web UI. Keep this window open while testing.
+rem Starts a test: iperf_web on the Jetson, the page in the browser on both sides (start_server.ps1),
+rem then the iperf3 server on this PC. Keep this window open while testing.
+rem   start_server.bat              everything
+rem   start_server.bat -NoBrowser   without opening the browsers
 cd /d "%~dp0"
 title iperf3 server - port 5201
 if not exist iperf3.exe (
@@ -7,9 +10,10 @@ if not exist iperf3.exe (
     pause
     exit /b 1
 )
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start_server.ps1" %*
+echo.
 echo ============================================================
 echo  iperf3 server is listening on port 5201.
-echo  Now open the web page from the Jetson:  http://192.168.1.100:8080
 echo  To stop: close this window (or press Ctrl+C).
 echo ============================================================
 echo.

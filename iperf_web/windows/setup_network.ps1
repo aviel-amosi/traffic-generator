@@ -3,7 +3,8 @@
 #   2. Exchange  read the state of both sides
 #   3. Decide    LAN, RF, or the same as the last run
 #   4. Apply     set EXACTLY the chosen profile on both sides (leftovers of other profiles are removed)
-#   5. Verify    ping, path, MTU -> PASS / FAIL, saved in last_run.json
+#   5. Verify    ping, path -> PASS / FAIL, saved in last_run.json (the path MTU is only measured)
+# The MTU is not set anywhere: each side keeps its own (normally 1500).
 # The addresses of each profile are in network_profiles.json.
 # Firewall rules on this PC: iperf3 port 5201 (TCP+UDP), ping, and video from the Jetson (UDP 5004).
 #
@@ -66,12 +67,6 @@ if ($WorkerRequest) {
                 New-NetRoute -InterfaceIndex $idx -DestinationPrefix $w.to -NextHop $w.via -ErrorAction Stop | Out-Null
                 $res.log += "added route $($w.to) via $($w.via)"
             }
-        }
-
-        $cur = (Get-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4).NlMtu
-        if ($cur -ne [int]$req.mtu) {
-            Set-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -NlMtuBytes ([int]$req.mtu) -ErrorAction Stop
-            $res.log += "MTU $cur -> $($req.mtu)"
         }
 
         try {
@@ -221,7 +216,6 @@ function Set-JetsonProfile([string]$addr, [string]$name, $prof) {
     $a = @("--apply", "--profile", $name, "--ip", "$($prof.jetson.ip)/$($prof.jetson.prefix)",
            "--mgmt", "$mgmtJetson/$mgmtPrefix", "--time", [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     foreach ($r in @($prof.jetson.routes)) { if ($r) { $a += @("--route", "$($r.to),$($r.via)") } }
-    $a += @("--mtu", $(if ($prof.mtu) { "$($prof.mtu)" } else { "auto" }))
     Say "  Jetson ($addr): type the Jetson password for sudo if asked." "Yellow"
     # Start-Process keeps ssh attached to this console: the sudo prompt and the Jetson's output are
     # shown, and its exit code is not mixed into this function's return value.
@@ -229,19 +223,40 @@ function Set-JetsonProfile([string]$addr, [string]$name, $prof) {
     $p = Start-Process ssh -NoNewWindow -Wait -PassThru -ArgumentList @(
         "-t", "-o", "ConnectTimeout=5", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=accept-new",
         "-o", "HostName=$addr", "jetson", "`"$remote`"")
-    Write-Log "Jetson apply ($addr), exit code $($p.ExitCode). Jetson output:"
-    Invoke-Jetson $addr "cat ~/.setup_network_apply.log" | ForEach-Object { Write-Log "    $_" }
-    return ($p.ExitCode -eq 0)
+    $code = $p.ExitCode
+    $from = $addr
+    if ($code -eq 255) {
+        # If the Jetson's link restarts during the apply, this SSH session is cut. The apply keeps running
+        # on the Jetson (setup_network.sh detaches it) and writes its exit code to a file: read that.
+        Write-Log "Jetson apply ($addr): SSH connection lost (exit code 255), waiting for the result file."
+        Say "  The connection to the Jetson dropped (its link restarted). Waiting for the result ..." "Yellow"
+        $code = $null
+        $deadline = (Get-Date).AddSeconds(90)
+        while ($null -eq $code -and (Get-Date) -lt $deadline) {
+            foreach ($a in @($addr, $mgmtJetson | Select-Object -Unique)) {
+                if (-not (Test-Ping $a 1 1000)) { continue }
+                $rc = @(Invoke-Jetson $a "cat ~/.setup_network_apply.rc 2>/dev/null") | Select-Object -First 1
+                if ("$rc" -match '^\d+$') { $code = [int]$rc; $from = $a; break }
+            }
+            if ($null -eq $code) { Start-Sleep -Seconds 2 }
+        }
+        if ($null -eq $code) { $code = 255; Say "  No result from the Jetson after 90 seconds." "Red" }
+    }
+    Write-Log "Jetson apply ($from), exit code $code. Jetson output:"
+    $out = @(Invoke-Jetson $from "cat ~/.setup_network_apply.log")
+    $out | ForEach-Object { Write-Log "    $_" }
+    # After a cut the rest of the output was not shown: show all of it now.
+    if ($p.ExitCode -eq 255) { $out | ForEach-Object { Write-Host "    $_" } }
+    return ($code -eq 0)
 }
-# Runs the elevated worker (UAC) that sets this PC's addresses, routes, MTU and firewall.
+# Runs the elevated worker (UAC) that sets this PC's addresses, routes and firewall.
 function Set-PcProfile($prof) {
     $dir = Join-Path $env:ProgramData "TrafficGenerator"
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $tmp = Join-Path $dir ("net_" + [guid]::NewGuid().ToString("N") + ".json")
     $addrs = @(@{ ip = $mgmtPc; prefix = $mgmtPrefix }, @{ ip = $prof.pc.ip; prefix = [int]$prof.pc.prefix })
     $routes = @(@($prof.pc.routes) | Where-Object { $_ } | ForEach-Object { @{ to = $_.to; via = $_.via } })
-    $req = @{ ifIndex = $adapter.ifIndex; addresses = $addrs; routes = $routes; port = $Port; videoPort = $VideoPort
-              mtu = $(if ($prof.mtu) { [int]$prof.mtu } else { 1500 }) }
+    $req = @{ ifIndex = $adapter.ifIndex; addresses = $addrs; routes = $routes; port = $Port; videoPort = $VideoPort }
     ConvertTo-Json $req -Depth 4 | Set-Content -Path $tmp -Encoding UTF8
     Write-Log ("PC request for the administrator step: " + (ConvertTo-Json $req -Depth 4 -Compress))
     Say "  PC: confirm the administrator prompt (UAC)." "Yellow"
@@ -344,7 +359,6 @@ function Show-Values($prof) {
     }
     Say ("    Jetson IP / mask   {0}/{1}  ({2})" -f $prof.jetson.ip, $prof.jetson.prefix, (Format-Mask $prof.jetson.prefix))
     if ($jsGw) { Say ("    Jetson gateway (ADT) {0} (route to {1})" -f $jsGw.via, $jsGw.to) }
-    Say ("    MTU                {0}" -f $(if ($prof.mtu) { "$($prof.mtu)" } else { "1500 (default)" }))
 }
 
 # Asks for one value; Enter keeps the current one. $valid gets the value and returns $true when it is OK.
@@ -380,8 +394,6 @@ function Edit-Profile($prof) {
                 { param($v) (Test-IPv4 $v) -and $v -ne $jsIp -and (Test-Overlap "$v/32" "$jsIp/$jsP") } `
                 "Must be an IPv4 address in the Jetson's subnet ($(Get-Network $jsIp $jsP)), other than the Jetson's IP."
         }
-        $mtu = [int](Read-Value "MTU" $(if ($prof.mtu) { "$($prof.mtu)" } else { "1500" }) `
-            { param($v) $n = 0; [int]::TryParse($v, [ref]$n) -and $n -ge 576 -and $n -le 9000 } "Must be a number from 576 to 9000.")
 
         $sameNet = Test-Overlap "$pcIp/$pcP" "$jsIp/$jsP"
         $problem = $null
@@ -400,7 +412,6 @@ function Edit-Profile($prof) {
         $prof.pc.routes = @([pscustomobject]@{ to = "0.0.0.0/0"; via = $pcGw })
         $prof.jetson.routes = @([pscustomobject]@{ to = (Get-Network $pcIp $pcP); via = $jsGw })
     }
-    $prof.mtu = if ($mtu -eq 1500) { $null } else { $mtu }
     $prof.confirmed = $true
     if ($prof.PSObject.Properties["note"]) { $prof.PSObject.Properties.Remove("note") }
 }
@@ -513,12 +524,11 @@ $pc = Get-PcState
 $js = Read-JetsonInfo $via
 if (-not $js.iface) { Fail "  Could not read the Jetson's network state." }
 $jsState = @{ addr = @($js.addr); route = @($js.route | Sort-Object -Unique) }
-$pcMtu = (Get-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4).NlMtu
 
 Say "  PC      $($adapter.Name): $(Format-Items $pc.addr)"
-Say "          routes: $(Format-Items $pc.route)   MTU $pcMtu   matches profile: $(Find-Profile $pc 'pc')"
+Say "          routes: $(Format-Items $pc.route)   matches profile: $(Find-Profile $pc 'pc')"
 Say "  Jetson  $($js.iface) ($($js.link), $($js.speed) Mb/s): $(Format-Items $jsState.addr)"
-Say "          routes: $(Format-Items $jsState.route)   MTU $($js.mtu)   matches profile: $(Find-Profile $jsState 'jetson')"
+Say "          routes: $(Format-Items $jsState.route)   matches profile: $(Find-Profile $jsState 'jetson')"
 $ver = @()
 if ($js.version_iperf_web) { $ver += "iperf_web $($js.version_iperf_web)" }
 if ($js.version_video_stream) { $ver += "video_stream $($js.version_video_stream)" }
@@ -668,9 +678,11 @@ if ($reached) {
     $pathOk = ($hops[-1] -eq $target) -and (-not $firstVia -or $hops[0] -eq $firstVia)
     Add-Check "Path" $(if ($pathOk) { "PASS" } else { "FAIL" }) ($hops -join " -> ")
 
-    $wantMtu = if ($prof.mtu) { [int]$prof.mtu } else { 1500 }
+    # Only measured, never set: a link (e.g. the radio) that carries less than 1500 bytes is a warning.
     $mtu = Get-PathMtu $target $timeout
-    Add-Check "Path MTU" $(if ($mtu -ge $wantMtu) { "PASS" } else { "FAIL" }) ("{0} bytes (expected {1})" -f $mtu, $wantMtu)
+    if ($mtu -ge 1500) { Add-Check "Path MTU" "INFO" "1500 bytes" }
+    elseif ($mtu -gt 0) { Add-Check "Path MTU" "WARN" "$mtu bytes - the link carries only $mtu bytes; TCP and the web page may stall" }
+    else { Add-Check "Path MTU" "WARN" "even 576-byte packets do not pass; TCP and the web page may stall" }
 
     if (-not $prof.move_cables) {
         $back = Invoke-Jetson $mgmtJetson "ping -c 2 -W 1 $($prof.pc.ip) >/dev/null && echo ok"
@@ -698,7 +710,7 @@ $run = [pscustomobject][ordered]@{
 Say ""
 if ($verdict -eq "PASS") {
     Say "Result: PASS ($($choice.ToUpper())). Saved in last_run.json." "Green"
-    Say "Next: double-click start_server.bat, then open http://${target}:8080" "Cyan"
+    Say "Next: double-click start_server.bat (opens http://${target}:8080 on the PC and on the Jetson)" "Cyan"
     Finish 0
 }
 Say "Result: FAIL ($($choice.ToUpper())). Saved in last_run.json." "Red"

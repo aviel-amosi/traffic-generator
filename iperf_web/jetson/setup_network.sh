@@ -10,9 +10,9 @@
 # Used by the PC's setup_network.bat over SSH:
 #   setup_network.sh --info                      print the current state (no sudo needed)
 #   sudo setup_network.sh --apply --profile NAME --ip IP/P [--mgmt IP/P]
-#        [--route NET/P,VIA]... [--mtu N|auto] [--time EPOCH] [--iface IF]
+#        [--route NET/P,VIA]... [--time EPOCH] [--iface IF]
 #       sets EXACTLY these addresses and routes on the interface; anything else
-#       (e.g. left over from the previous profile) is removed.
+#       (e.g. left over from the previous profile) is removed. The MTU is not touched.
 
 CON=direct
 PC_IP="192.168.1.180"
@@ -21,9 +21,9 @@ PROFILE=lan
 IP=""
 MGMT="10.99.0.2/24"
 ROUTES=()
-MTU=auto
 TIME=""
 IFACE=""
+ARGS=("$@")
 
 POSITIONAL=()
 while [ $# -gt 0 ]; do
@@ -34,7 +34,6 @@ while [ $# -gt 0 ]; do
         --ip)      IP="$2"; shift ;;
         --mgmt)    MGMT="$2"; shift ;;
         --route)   ROUTES+=("$2"); shift ;;
-        --mtu)     MTU="$2"; shift ;;
         --time)    TIME="$2"; shift ;;
         --iface)   IFACE="$2"; shift ;;
         -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
@@ -79,7 +78,6 @@ if [ "$MODE" = info ]; then
     echo "INFO iface $IFACE"
     echo "INFO link $(cat /sys/class/net/$IFACE/operstate 2>/dev/null)"
     echo "INFO speed $(cat /sys/class/net/$IFACE/speed 2>/dev/null)"
-    echo "INFO mtu $(cat /sys/class/net/$IFACE/mtu 2>/dev/null)"
     ip -4 -o addr show dev "$IFACE" | awk '{print "INFO addr " $4}'
     ip -4 route show dev "$IFACE" | grep ' via ' | awk '{print "INFO route " $1 "," $3}'
     ip -4 route show default | awk '{print "INFO default " $3 "," $5}'
@@ -87,7 +85,6 @@ if [ "$MODE" = info ]; then
     if nmcli -t -f NAME con show | grep -qx "$CON"; then
         echo "INFO saved_addresses $(nmcli -g ipv4.addresses con show $CON)"
         echo "INFO saved_routes $(nmcli -g ipv4.routes con show $CON)"
-        echo "INFO saved_mtu $(nmcli -g 802-3-ethernet.mtu con show $CON)"
     else
         echo "INFO saved_addresses none"
     fi
@@ -107,7 +104,9 @@ fi
 
 # ------------------------------------------------------------------ apply
 # The output is also written to ~/.setup_network_apply.log; the PC copies it into its own log.
+# The exit code is written to ~/.setup_network_apply.rc when the apply is finished.
 APPLY_LOG="$OWNER_HOME/.setup_network_apply.log"
+RC_FILE="$OWNER_HOME/.setup_network_apply.rc"
 do_apply() {
     if [ -z "$IP" ]; then echo "ERROR --ip is required"; exit 2; fi
 
@@ -129,11 +128,10 @@ do_apply() {
     echo "Profile   : $PROFILE"
     echo "Addresses : $MGMT (management), $IP"
     echo "Routes    : ${NM_ROUTES:-none}"
-    echo "MTU       : $MTU"
 
     SETTINGS=(connection.interface-name "$IFACE" ipv4.method manual ipv4.addresses "$ADDRS"
               ipv4.gateway "" ipv4.routes "$NM_ROUTES" ipv4.never-default yes ipv6.method ignore
-              802-3-ethernet.mtu "$MTU" connection.autoconnect yes connection.autoconnect-priority 10)
+              connection.autoconnect yes connection.autoconnect-priority 10)
     if nmcli -t -f NAME con show | grep -qx "$CON"; then
         $SUDO nmcli con mod "$CON" "${SETTINGS[@]}" || { echo "ERROR nmcli con mod failed"; exit 1; }
     else
@@ -143,9 +141,7 @@ do_apply() {
 
     # Apply without taking the link down when possible (keeps the SSH session that runs this).
     ACTIVE=$(nmcli -g GENERAL.CONNECTION device show "$IFACE" 2>/dev/null)
-    CUR_MTU=$(cat /sys/class/net/$IFACE/mtu 2>/dev/null)
-    if [ "$ACTIVE" = "$CON" ] && { [ "$MTU" = auto ] || [ "$MTU" = "$CUR_MTU" ]; } \
-            && $SUDO nmcli device reapply "$IFACE" >/dev/null 2>&1; then
+    if [ "$ACTIVE" = "$CON" ] && $SUDO nmcli device reapply "$IFACE" >/dev/null 2>&1; then
         :
     elif ! $SUDO nmcli con up "$CON" >/dev/null; then
         echo "WARN the settings are saved, but could not be applied now (is the cable connected?)"
@@ -191,7 +187,31 @@ do_apply() {
         fi
     fi
 }
-do_apply 2>&1 | tee "$APPLY_LOG"
-RC=${PIPESTATUS[0]}
-chown "$OWNER" "$APPLY_LOG" 2>/dev/null
+
+# If the link restarts during the apply (the eqos driver does so e.g. when the MTU or the connection
+# changes), the SSH session that runs this is cut. So as root (from the PC: sudo over SSH) the work runs in its own session and finishes anyway;
+# this part only shows its output. After a cut, the PC reconnects and reads $RC_FILE.
+# Without root, sudo has to ask for the password here, so the work stays in the foreground.
+if [ "$(id -u)" -eq 0 ] && [ -z "${SETUP_NETWORK_DETACHED:-}" ]; then
+    rm -f "$RC_FILE"
+    : > "$APPLY_LOG"
+    SETUP_NETWORK_DETACHED=1 setsid nohup bash "$0" "${ARGS[@]}" </dev/null >/dev/null 2>&1 &
+    tail -n +1 -f "$APPLY_LOG" 2>/dev/null &
+    TAIL=$!
+    for _ in $(seq 1 180); do [ -f "$RC_FILE" ] && break; sleep 0.5; done
+    sleep 0.3
+    kill "$TAIL" 2>/dev/null
+    if [ ! -f "$RC_FILE" ]; then echo "ERROR no result after 90 s (see $APPLY_LOG)"; exit 1; fi
+    exit "$(cat "$RC_FILE")"
+fi
+
+if [ -n "${SETUP_NETWORK_DETACHED:-}" ]; then
+    ( do_apply ) > "$APPLY_LOG" 2>&1 < /dev/null
+    RC=$?
+else
+    do_apply 2>&1 | tee "$APPLY_LOG"
+    RC=${PIPESTATUS[0]}
+fi
+echo "$RC" > "$RC_FILE.tmp" && mv -f "$RC_FILE.tmp" "$RC_FILE"
+chown "$OWNER" "$APPLY_LOG" "$RC_FILE" 2>/dev/null
 exit "$RC"

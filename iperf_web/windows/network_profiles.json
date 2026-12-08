@@ -10,7 +10,6 @@
       "description": "Direct cable PC <-> Jetson",
       "confirmed": true,
       "move_cables": false,
-      "mtu": null,
       "pc": {
         "ip": "192.168.1.180",
         "prefix": 24,
@@ -26,7 +25,6 @@
       "description": "PC -> GDT ~~ radio ~~ ADT -> Jetson",
       "confirmed": true,
       "move_cables": true,
-      "mtu": 1300,
       "pc": {
         "ip": "172.25.1.10",
         "prefix": 24,

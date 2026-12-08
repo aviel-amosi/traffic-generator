@@ -1173,7 +1173,7 @@ canvas{position:absolute;top:0;left:0;width:100%;height:100%}
 <div class="layout">
 <aside class="card">
  <fieldset id="form">
-  <div class="sec">Role of this machine (<span id="hostname">Jetson</span>)</div>
+  <div class="sec">Role of the Jetson (<span id="hostname">Jetson</span>)</div>
   <div class="seg choice">
     <input type="radio" name="mode" value="client" id="mode_client" checked><label for="mode_client">Client<small>connects and runs the test</small></label>
     <input type="radio" name="mode" value="server" id="mode_server"><label for="mode_server">Server<small>waits for a client</small></label>
@@ -1205,7 +1205,7 @@ canvas{position:absolute;top:0;left:0;width:100%;height:100%}
     <label class="fld"><span>Report every (s)</span><input type="text" id="f_interval" inputmode="decimal"></label>
   </div>
   <div class="checks" style="margin-top:12px">
-    <label class="c-only"><input type="checkbox" id="f_reverse"><span>Reverse (-R)<br><small>the server sends, this machine receives</small></span></label>
+    <label class="c-only"><input type="checkbox" id="f_reverse"><span>Reverse (-R)<br><small>the server sends, the Jetson receives</small></span></label>
     <label class="c-only"><input type="checkbox" id="f_server_output"><span>Show server's results at the end<br><small>--get-server-output (UDP loss is measured by the receiver)</small></span></label>
     <label class="s-only"><input type="checkbox" id="f_one_off"><span>Handle one test, then stop (-1)</span></label>
   </div>
@@ -1308,9 +1308,11 @@ function updateMode() {
   });
   $("#preset").disabled = server;
   let hint;
-  if (server) hint = "This machine waits for a client to connect.";
-  else if (p.reverse) hint = `${p.host || "the server"} sends traffic, this machine receives.`;
-  else hint = `This machine sends traffic to ${p.host || "the server"}.`;
+  // The page is the same in every browser (also on the PC): it always describes the Jetson's role.
+  const pcServer = " Client: the PC is the server (start_server.bat).";
+  if (server) hint = "The Jetson waits for a client to connect.";
+  else if (p.reverse) hint = `${p.host || "the server"} sends traffic, the Jetson receives.` + pcServer;
+  else hint = `The Jetson sends traffic to ${p.host || "the server"}.` + pcServer;
   $("#modehint").textContent = hint;
 }
 
