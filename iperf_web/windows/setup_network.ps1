@@ -189,16 +189,18 @@ function Test-TcpPort([string]$ip, [int]$port, [int]$timeout = 2000) {
     return $ok
 }
 
+# -n: ssh must not read this console. After the interactive "ssh -t" of the apply step, a plain ssh that
+# reads the console can hang after the remote command has finished (Windows OpenSSH).
 function Invoke-Jetson([string]$addr, [string]$cmd) {
-    $out = & ssh @sshBase -o "HostName=$addr" jetson $cmd 2>$null
+    $out = & ssh -n @sshBase -o "HostName=$addr" jetson $cmd 2>$null
     return @($out)
 }
 function Copy-JetsonScript([string]$addr) {
-    & ssh @sshBase -o "HostName=$addr" jetson "mkdir -p .deploy_tools" 2>$null
+    & ssh -n @sshBase -o "HostName=$addr" jetson "mkdir -p .deploy_tools" 2>$null
     if ($LASTEXITCODE -ne 0) { return $false }
     & scp -q @sshBase -o "HostName=$addr" $jetsonScript "jetson:$remoteScript" 2>$null
     if ($LASTEXITCODE -ne 0) { return $false }
-    & ssh @sshBase -o "HostName=$addr" jetson "sed -i 's/\r$//' $remoteScript" 2>$null
+    & ssh -n @sshBase -o "HostName=$addr" jetson "sed -i 's/\r$//' $remoteScript" 2>$null
     return ($LASTEXITCODE -eq 0)
 }
 function Read-JetsonInfo([string]$addr) {
@@ -336,7 +338,10 @@ function Show-Values($prof) {
     $pcGw = Get-Gateway $prof.pc
     $jsGw = Get-Gateway $prof.jetson
     Say ("    PC IP / mask       {0}/{1}  ({2})" -f $prof.pc.ip, $prof.pc.prefix, (Format-Mask $prof.pc.prefix))
-    if ($pcGw) { Say ("    PC gateway (GDT)   {0}   (route to {1})" -f $pcGw.via, $pcGw.to) }
+    if ($pcGw) {
+        $what = if ($pcGw.to -eq "0.0.0.0/0") { "default gateway" } else { "route to $($pcGw.to)" }
+        Say ("    PC gateway (GDT)   {0}   ({1})" -f $pcGw.via, $what)
+    }
     Say ("    Jetson IP / mask   {0}/{1}  ({2})" -f $prof.jetson.ip, $prof.jetson.prefix, (Format-Mask $prof.jetson.prefix))
     if ($jsGw) { Say ("    Jetson gateway (ADT) {0} (route to {1})" -f $jsGw.via, $jsGw.to) }
     Say ("    MTU                {0}" -f $(if ($prof.mtu) { "$($prof.mtu)" } else { "1500 (default)" }))
@@ -352,8 +357,9 @@ function Read-Value([string]$label, [string]$current, [scriptblock]$valid, [stri
     }
 }
 
-# Asks for every value of a profile. The routes are not asked: each side's route leads to the other
-# side's subnet through its own gateway (GDT / ADT).
+# Asks for every value of a profile. The routes are not asked: the PC's gateway (GDT) is its default
+# gateway (0.0.0.0/0), the Jetson's route leads to the PC's subnet through the ADT. The default gateway
+# keeps the Windows metric (256): the internet stays on Wi-Fi, whose metric is lower.
 function Edit-Profile($prof) {
     $routed = [bool](Get-Gateway $prof.pc)
     $ipErr = "Not a valid IPv4 address."
@@ -391,7 +397,7 @@ function Edit-Profile($prof) {
     $prof.pc.ip = $pcIp; $prof.pc.prefix = [int]$pcP
     $prof.jetson.ip = $jsIp; $prof.jetson.prefix = [int]$jsP
     if ($routed) {
-        $prof.pc.routes = @([pscustomobject]@{ to = (Get-Network $jsIp $jsP); via = $pcGw })
+        $prof.pc.routes = @([pscustomobject]@{ to = "0.0.0.0/0"; via = $pcGw })
         $prof.jetson.routes = @([pscustomobject]@{ to = (Get-Network $pcIp $pcP); via = $jsGw })
     }
     $prof.mtu = if ($mtu -eq 1500) { $null } else { $mtu }
