@@ -4,10 +4,17 @@
 #   3. copies the Jetson scripts (..\jetson) to ~/video_stream on the Jetson
 # Asks for the Jetson password ONCE (step 2). Type it within 2 minutes.
 
+#   setup_ssh.bat                     tries 192.168.1.100, then the management address 10.99.0.2
+#   setup_ssh.bat -JetsonIP <ip>      only this address
+# The management address is on the Jetson in every profile of setup_network.bat (direct cable), also
+# when its last profile was RF and 192.168.1.100 is gone.
+
 param(
-    [string]$JetsonIP = "192.168.1.100",
+    [string]$JetsonIP = "",
     [string]$User = "nvidia"
 )
+$lanIP = "192.168.1.100"
+$mgmtIP = "10.99.0.2"
 
 function Stop-Setup($msg) {
     Write-Host $msg -ForegroundColor Red
@@ -19,9 +26,22 @@ Write-Host ""
 Write-Host "=== Video stream setup (PC side) ===" -ForegroundColor Cyan
 
 # ---- 0. Jetson reachable? ----
-if (-not (Test-Connection -ComputerName $JetsonIP -Count 2 -Quiet -ErrorAction SilentlyContinue)) {
-    Stop-Setup "The Jetson ($JetsonIP) does not answer ping. Run iperf_web\windows\setup_network.bat first and check the cable."
+$candidates = if ($JetsonIP) { @($JetsonIP) } else { @($lanIP, $mgmtIP) }
+$found = $null
+foreach ($c in $candidates) {
+    if (Test-Connection -ComputerName $c -Count 2 -Quiet -ErrorAction SilentlyContinue) { $found = $c; break }
 }
+if (-not $found) {
+    Stop-Setup "The Jetson does not answer ping ($($candidates -join ', ')). Run iperf_web\windows\setup_network.bat first and check the cable."
+}
+$JetsonIP = $found
+if ($JetsonIP -eq $mgmtIP -and $candidates.Count -gt 1) {
+    Write-Host "  Jetson at $JetsonIP (management address; $lanIP does not answer)" -ForegroundColor Green
+} else {
+    Write-Host "  Jetson at $JetsonIP" -ForegroundColor Green
+}
+# Every ssh/scp below goes to the address that answered, also when an existing 'jetson' alias has another one.
+$hostOpt = @("-o", "HostName=$JetsonIP")
 
 # ---- 1. ffmpeg ----
 Write-Host ""
@@ -64,14 +84,14 @@ Host jetson
     Write-Host "  alias 'jetson' added to $cfg"
 }
 
-ssh -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR jetson "true" 2>$null
+ssh -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR @hostOpt jetson "true" 2>$null
 if ($LASTEXITCODE -eq 0) {
     Write-Host "  passwordless SSH already works" -ForegroundColor Green
 } else {
     Write-Host "  Enter the Jetson password for '$User' (characters are not shown):" -ForegroundColor Yellow
     $pub = Get-Content "$key.pub" -Raw
     $pub | ssh -o StrictHostKeyChecking=accept-new "$User@$JetsonIP" "mkdir -p ~/.ssh && chmod 700 ~/.ssh && tr -d '\r' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
-    ssh -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR jetson "true" 2>$null
+    ssh -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR @hostOpt jetson "true" 2>$null
     if ($LASTEXITCODE -ne 0) { Stop-Setup "  Passwordless SSH still fails. Run this again (and type the password quickly)." }
     Write-Host "  OK" -ForegroundColor Green
 }
@@ -80,11 +100,11 @@ if ($LASTEXITCODE -eq 0) {
 Write-Host ""
 Write-Host "[3/3] Copying the Jetson scripts to ~/video_stream"
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) "jetson"
-ssh -o BatchMode=yes -o LogLevel=ERROR jetson "mkdir -p ~/video_stream"
+ssh -o BatchMode=yes -o LogLevel=ERROR @hostOpt jetson "mkdir -p ~/video_stream"
 $files = @(Get-ChildItem -Path $src -File | Where-Object { $_.Extension -in @(".py", ".sh") } | ForEach-Object { $_.FullName })
-scp -q -o BatchMode=yes $files "jetson:video_stream/"
+scp -q -o BatchMode=yes @hostOpt $files "jetson:video_stream/"
 if ($LASTEXITCODE -ne 0) { Stop-Setup "  Copy failed." }
-ssh -o BatchMode=yes -o LogLevel=ERROR jetson "sed -i 's/\r$//' ~/video_stream/*.sh ~/video_stream/*.py; chmod +x ~/video_stream/*.sh ~/video_stream/*.py"
+ssh -o BatchMode=yes -o LogLevel=ERROR @hostOpt jetson "sed -i 's/\r$//' ~/video_stream/*.sh ~/video_stream/*.py; chmod +x ~/video_stream/*.sh ~/video_stream/*.py"
 Write-Host "  OK" -ForegroundColor Green
 
 Write-Host ""

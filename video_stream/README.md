@@ -39,7 +39,7 @@
 **דרישה מוקדמת:** הכבל והכתובות כבר מוגדרים עם `iperf_web\windows\setup_network.bat` ו-`setup_network.sh` (ראה `iperf_web\README.md`).
 
 ### צד PC
-לוחצים פעמיים על **`windows\setup_ssh.bat`**. הסקריפט:
+לוחצים פעמיים על **`windows\setup_ssh.bat`**. הסקריפט מוצא את ה-Jetson ב-`192.168.1.100`, ואם אין שם תשובה בכתובת הניהול `10.99.0.2` (למשל כשהפרופיל האחרון של ה-Jetson היה RF). אחר כך הוא:
 1. מתקין **ffmpeg** עם winget, אם הוא עוד לא מותקן (בערך 200MB).
 2. יוצר מפתח SSH ייעודי (`~\.ssh\id_jetson`) ומוסיף ל-`~\.ssh\config` את הכינוי `jetson`.
 3. **מבקש את הסיסמה של ה-Jetson פעם אחת.** צריך להקליד אותה תוך 2 דקות, אחרת ה-Jetson סוגר את החיבור. התווים לא מופיעים בזמן ההקלדה, וזה תקין.
@@ -233,7 +233,7 @@ time      out-Mbps  pkt/s  fps    keyfr  loops  eth-tx-Mbps  tx-drop  CPU   temp
 ## פתרון תקלות
 | תסמין | מה עושים |
 |---|---|
-| `Could not connect to the Jetson` | בודקים `ping 192.168.1.100` ומריצים שוב `setup_ssh.bat` |
+| `Could not connect to the Jetson` | בודקים `ping 192.168.1.100` (או `ping 10.99.0.2`) ומריצים שוב `setup_ssh.bat` |
 | SSH מבקש סיסמה כל פעם | מריצים שוב `setup_ssh.bat`. בחלונות האלה צריך להשתמש בכינוי `jetson`, לא ב-`nvidia@...` |
 | המקבל מראה `NO INPUT` כל הזמן | האם השולח רץ? האם הכתובת היא `192.168.1.100` והפורט `5004`? |
 | `Cannot listen on UDP port 5004` | מקבל קודם עדיין רץ. מריצים `ssh jetson "pkill -f video_rx; pkill gst-launch-1.0"` |
