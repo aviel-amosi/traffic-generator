@@ -601,6 +601,18 @@ class Session:
         argv, errors = build_argv(p, self.iperf, self.forceflush)
         return {"cmd": cmd_to_str([os.path.basename(argv[0])] + argv[1:]), "errors": errors}
 
+    def set_params(self, raw):
+        """Changes some of the saved page settings (e.g. the Server IP for the current network
+        profile, from start_server.bat); the other settings are kept. A page opened afterwards
+        shows them. A running test is not affected."""
+        with self.lock:
+            merged = dict(self.params)
+            if isinstance(raw, dict):
+                merged.update({k: v for k, v in raw.items() if k in DEFAULTS})
+            self.params = clean_params(merged)
+            save_settings(self.params)
+            return dict(self.params)
+
     def start(self, raw):
         with self.lock:
             if self.runner:
@@ -952,6 +964,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/stop":
             session.stop()
             self.send_json({"ok": True})
+        elif path == "/api/params":
+            self.send_json({"ok": True, "params": session.set_params(data)})
         else:
             self.send_json({"errors": ["Not found"]}, 404)
 

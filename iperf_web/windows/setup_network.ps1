@@ -4,9 +4,12 @@
 #   3. Decide    LAN, RF, or the same as the last run
 #   4. Apply     set EXACTLY the chosen profile on both sides (leftovers of other profiles are removed)
 #   5. Verify    ping, path -> PASS / FAIL, saved in last_run.json (the path MTU is only measured)
+#                RF: PC -> GDT, Jetson -> ADT, PC -> Jetson, Jetson -> PC. The Jetson's part comes from
+#                rf_probe.py, which reports to this PC over UDP (traffic the Jetson starts is not NATed).
 # The MTU is not set anywhere: each side keeps its own (normally 1500).
 # The addresses of each profile are in network_profiles.json.
-# Firewall rules on this PC: iperf3 port 5201 (TCP+UDP), ping, and video from the Jetson (UDP 5004).
+# Firewall rules on this PC: iperf3 port 5201 (TCP+UDP), ping, video from the Jetson (UDP 5004) and
+# the Jetson's RF probe reports (UDP 5299).
 #
 #   setup_network.bat                  interactive
 #   setup_network.bat -Profile lan     no menu (lan, rf or last)
@@ -22,6 +25,7 @@ param(
     [string]$JetsonIP = "",
     [int]$Port = 5201,
     [int]$VideoPort = 5004,
+    [int]$ProbePort = 5299,
     [switch]$NoPause,
     [switch]$DryRun,
     [string]$WorkerRequest = ""   # internal: the elevated part that changes this PC's settings
@@ -81,11 +85,16 @@ if ($WorkerRequest) {
             Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
             New-NetFirewallRule -DisplayName $name -Direction Inbound -Protocol UDP -LocalPort $req.videoPort `
                 -Action Allow -Profile Any -ErrorAction Stop | Out-Null
+            # setup_network: the Jetson's RF probe reports to this PC (step 5 of the RF profile)
+            $name = "setup_network probe UDP $($req.probePort)"
+            Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+            New-NetFirewallRule -DisplayName $name -Direction Inbound -Protocol UDP -LocalPort $req.probePort `
+                -Action Allow -Profile Any -ErrorAction Stop | Out-Null
             $name = "iperf3 ping (ICMPv4)"
             Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
             New-NetFirewallRule -DisplayName $name -Direction Inbound -Protocol ICMPv4 -IcmpType 8 `
                 -Action Allow -Profile Any -ErrorAction Stop | Out-Null
-            $res.log += "firewall: port $($req.port) TCP+UDP, video UDP $($req.videoPort) and ping allowed"
+            $res.log += "firewall: port $($req.port) TCP+UDP, video UDP $($req.videoPort), probe UDP $($req.probePort) and ping allowed"
         } catch {
             $res.log += "WARN firewall: " + $_.Exception.Message + " (a company policy may manage the firewall)"
         }
@@ -103,6 +112,8 @@ $profilesFile = Join-Path $here "network_profiles.json"
 $lastRunFile = Join-Path $here "last_run.json"
 $jetsonScript = Join-Path (Split-Path $here -Parent) "jetson\setup_network.sh"
 $remoteScript = ".deploy_tools/setup_network.sh"
+$jetsonProbe = Join-Path (Split-Path $here -Parent) "jetson/rf_probe.py"
+$remoteProbe = ".deploy_tools/rf_probe.py"
 $sshBase = @("-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=accept-new")
 
 # Every run writes a log: logs\setup_network_<date>_<time>.log (the newest 50 are kept).
@@ -143,10 +154,15 @@ function Test-Overlap([string]$a, [string]$b) {
     return (((ConvertTo-UInt32 $ia) -band $mask) -eq ((ConvertTo-UInt32 $ib) -band $mask))
 }
 
+# The data of this script's pings is a fixed pattern: the Jetson's RF probe tells them apart from the pings
+# of other computers by it, whatever address the modems translate them to.
+$pingMark = [Text.Encoding]::ASCII.GetBytes("setup_network!")
 function Send-Ping([string]$ip, [int]$size = 32, [int]$timeout = 1000, [int]$ttl = 64, [bool]$df = $false) {
     $p = New-Object System.Net.NetworkInformation.Ping
     $opt = New-Object System.Net.NetworkInformation.PingOptions($ttl, $df)
-    try { return $p.Send($ip, $timeout, (New-Object byte[] $size), $opt) } catch { return $null }
+    $buf = New-Object byte[] $size
+    for ($i = 0; $i -lt $size; $i++) { $buf[$i] = $pingMark[$i % $pingMark.Length] }
+    try { return $p.Send($ip, $timeout, $buf, $opt) } catch { return $null }
 }
 function Test-Ping([string]$ip, [int]$tries = 2, [int]$timeout = 1000, [int]$size = 32, [bool]$df = $false) {
     for ($i = 0; $i -lt $tries; $i++) {
@@ -195,7 +211,9 @@ function Copy-JetsonScript([string]$addr) {
     if ($LASTEXITCODE -ne 0) { return $false }
     & scp -q @sshBase -o "HostName=$addr" $jetsonScript "jetson:$remoteScript" 2>$null
     if ($LASTEXITCODE -ne 0) { return $false }
-    & ssh -n @sshBase -o "HostName=$addr" jetson "sed -i 's/\r$//' $remoteScript" 2>$null
+    & scp -q @sshBase -o "HostName=$addr" $jetsonProbe "jetson:$remoteProbe" 2>$null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    & ssh -n @sshBase -o "HostName=$addr" jetson "sed -i 's/\r$//' $remoteScript $remoteProbe" 2>$null
     return ($LASTEXITCODE -eq 0)
 }
 function Read-JetsonInfo([string]$addr) {
@@ -216,6 +234,9 @@ function Set-JetsonProfile([string]$addr, [string]$name, $prof) {
     $a = @("--apply", "--profile", $name, "--ip", "$($prof.jetson.ip)/$($prof.jetson.prefix)",
            "--mgmt", "$mgmtJetson/$mgmtPrefix", "--time", [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     foreach ($r in @($prof.jetson.routes)) { if ($r) { $a += @("--route", "$($r.to),$($r.via)") } }
+    # Cables on the modems: the Jetson reports by itself in step 5 (rf_probe.py -> UDP to this PC).
+    $jsGw = Get-Gateway $prof.jetson
+    if ($prof.move_cables -and $jsGw) { $a += @("--probe", "$($prof.pc.ip),$($jsGw.via),$ProbePort") }
     Say "  Jetson ($addr): type the Jetson password for sudo if asked." "Yellow"
     # Start-Process keeps ssh attached to this console: the sudo prompt and the Jetson's output are
     # shown, and its exit code is not mixed into this function's return value.
@@ -256,7 +277,7 @@ function Set-PcProfile($prof) {
     $tmp = Join-Path $dir ("net_" + [guid]::NewGuid().ToString("N") + ".json")
     $addrs = @(@{ ip = $mgmtPc; prefix = $mgmtPrefix }, @{ ip = $prof.pc.ip; prefix = [int]$prof.pc.prefix })
     $routes = @(@($prof.pc.routes) | Where-Object { $_ } | ForEach-Object { @{ to = $_.to; via = $_.via } })
-    $req = @{ ifIndex = $adapter.ifIndex; addresses = $addrs; routes = $routes; port = $Port; videoPort = $VideoPort }
+    $req = @{ ifIndex = $adapter.ifIndex; addresses = $addrs; routes = $routes; port = $Port; videoPort = $VideoPort; probePort = $ProbePort }
     ConvertTo-Json $req -Depth 4 | Set-Content -Path $tmp -Encoding UTF8
     Write-Log ("PC request for the administrator step: " + (ConvertTo-Json $req -Depth 4 -Compress))
     Say "  PC: confirm the administrator prompt (UAC)." "Yellow"
@@ -348,6 +369,9 @@ function Get-Network([string]$ip, [int]$p) {
     return "{0}/{1}" -f (ConvertTo-IPString ((ConvertTo-UInt32 $ip) -band (Get-MaskBits $p))), $p
 }
 function Get-Gateway($side) { return (@(@($side.routes) | Where-Object { $_ }) | Select-Object -First 1) }
+# The ADT's address on the radio link (RF profile, optional): the GDT sends to it, and the ADT passes
+# everything on to the Jetson. So this PC reaches the Jetson there (route via the GDT, see Edit-Profile).
+function Get-AdtRadioIp($prof) { if ($prof.PSObject.Properties["adt_radio_ip"]) { return "$($prof.adt_radio_ip)" }; return "" }
 
 function Show-Values($prof) {
     $pcGw = Get-Gateway $prof.pc
@@ -359,6 +383,8 @@ function Show-Values($prof) {
     }
     Say ("    Jetson IP / mask   {0}/{1}  ({2})" -f $prof.jetson.ip, $prof.jetson.prefix, (Format-Mask $prof.jetson.prefix))
     if ($jsGw) { Say ("    Jetson gateway (ADT) {0} (route to {1})" -f $jsGw.via, $jsGw.to) }
+    $radio = Get-AdtRadioIp $prof
+    if ($radio) { Say ("    Jetson from the PC {0}   (the ADT's radio address; route via the GDT)" -f $radio) }
 }
 
 # Asks for one value; Enter keeps the current one. $valid gets the value and returns $true when it is OK.
@@ -393,6 +419,10 @@ function Edit-Profile($prof) {
             $jsGw = Read-Value "Jetson gateway (ADT) IP" (Get-Gateway $prof.jetson).via `
                 { param($v) (Test-IPv4 $v) -and $v -ne $jsIp -and (Test-Overlap "$v/32" "$jsIp/$jsP") } `
                 "Must be an IPv4 address in the Jetson's subnet ($(Get-Network $jsIp $jsP)), other than the Jetson's IP."
+            $radio = Read-Value "Jetson address from the PC (ADT radio), - for none" (Get-AdtRadioIp $prof) `
+                { param($v) $v -eq "" -or $v -eq "-" -or ((Test-IPv4 $v) -and $v -ne $pcIp -and $v -ne $jsIp) } `
+                "Must be an IPv4 address other than the PC's and the Jetson's IP, or - for none."
+            if ($radio -eq "-") { $radio = "" }
         }
 
         $sameNet = Test-Overlap "$pcIp/$pcP" "$jsIp/$jsP"
@@ -410,7 +440,11 @@ function Edit-Profile($prof) {
     $prof.jetson.ip = $jsIp; $prof.jetson.prefix = [int]$jsP
     if ($routed) {
         $prof.pc.routes = @([pscustomobject]@{ to = "0.0.0.0/0"; via = $pcGw })
+        # The Jetson as this PC reaches it: a route of its own, so that Wi-Fi's default gateway cannot take it.
+        if ($radio) { $prof.pc.routes += [pscustomobject]@{ to = "$radio/32"; via = $pcGw } }
         $prof.jetson.routes = @([pscustomobject]@{ to = (Get-Network $pcIp $pcP); via = $jsGw })
+        if ($radio) { $prof | Add-Member -NotePropertyName adt_radio_ip -NotePropertyValue $radio -Force }
+        elseif ($prof.PSObject.Properties["adt_radio_ip"]) { $prof.PSObject.Properties.Remove("adt_radio_ip") }
     }
     $prof.confirmed = $true
     if ($prof.PSObject.Properties["note"]) { $prof.PSObject.Properties.Remove("note") }
@@ -539,6 +573,21 @@ $clockNote = if ($skew -gt 60) { "  (wrong - set from this PC in step 4)" } else
 Say ("          clock: {0:yyyy-MM-dd HH:mm} UTC{1}" -f $jsClock, $clockNote) $(if ($skew -gt 60) { "Yellow" } else { "Gray" })
 if ($js.state_profile) { Say "          last applied on the Jetson: $($js.state_profile)" }
 foreach ($o in @($js.other)) { if ($o) { Say "          other interface: $($o -replace ',', ' ')" "DarkGray" } }
+if ($js.probe_started) {
+    # What the Jetson saw during the last RF run (rf_probe.py), also when its reports did not reach this PC.
+    $pStart = [DateTimeOffset]::FromUnixTimeSeconds([long]$js.probe_started).LocalDateTime
+    $pState = if ($js.probe_alive) { "still running" } else { "ended: $($js.probe_ended)" }
+    Say ("  Last RF probe on the Jetson: started {0:yyyy-MM-dd HH:mm}, {1}. Since the cable moved ({2} s):" -f $pStart, $pState, $js.probe_seconds)
+    Say ("          ADT answered {0}/{1}, PC answered {2}/{3}, reports sent to this PC: {4}" -f `
+        $js.probe_gw_answered, $js.probe_gw_tries, $js.probe_pc_answered, $js.probe_pc_tries, $js.probe_reports_sent)
+    if ($js.probe_udp_listen) {
+        $from = if ($js.probe_pc_udp_from) { " (from $($js.probe_pc_udp_from))" } else { "" }
+        Say ("          this PC's UDP datagrams that reached the Jetson: {0}{1}, answered {2}" -f [int]$js.probe_pc_udp_in, $from, [int]$js.probe_pc_udp_echoed)
+    }
+    if ("$($js.probe_echo_watch)" -eq "1") {
+        if ($js.probe_echo_from) { Say "          pings from other computers: $($js.probe_echo_from)" "DarkGray" }
+    }
+}
 if ($last) {
     Say ("  Last run: {0}, {1}, verify {2}" -f $last.profile.ToUpper(), $last.time, $last.verify)
 } else {
@@ -575,7 +624,7 @@ if (-not $Profile -and -not $DryRun) {
     # Interactive: the values can be edited here, and are saved in network_profiles.json.
     while ($true) {
         $hint = if ($prof.confirmed -eq $false) { "use these values (not confirmed yet)" } else { "continue" }
-        $ans = Read-Answer "  [E] Edit the values, [Enter] $hint"
+        $ans = Read-Answer "  [E] Edit the values (IPs, masks, GDT, ADT, Jetson address from the PC), [Enter] $hint"
         if ($ans -notmatch "^[Ee]") { break }
         Edit-Profile $prof
         Save-Profile $choice $prof
@@ -657,6 +706,38 @@ function Add-Check([string]$name, [string]$result, [string]$detail) {
     $color = switch ($result) { "PASS" { "Green" } "FAIL" { "Red" } "WARN" { "Yellow" } default { "Gray" } }
     Say ("  {0,-4}  {1,-18} {2}" -f $result, $name, $detail) $color
 }
+# A second line under the last check (shown, and kept in last_run.json).
+function Add-Note([string]$text, [string]$color = "Gray") {
+    $c = $script:checks[-1]
+    $c.detail = "$($c.detail); $text"
+    Say ("  {0,-4}  {1,-18} {2}" -f "", "", $text) $color
+}
+# The newest report of the Jetson's RF probe (rf_probe.py) that arrived by $until, or $null.
+# Answers of the probe to this PC's UDP datagrams ("setup_network! echo ...") are counted in $script:udpEchoes.
+$script:udpEchoes = 0
+function Read-ProbeReport($udp, [datetime]$until) {
+    if (-not $udp) { return $null }
+    $last = $null
+    while ($true) {
+        if ($udp.Available -eq 0) {
+            $left = [int]($until - (Get-Date)).TotalMilliseconds
+            if ($last -or $left -le 0) { break }
+            $udp.Client.ReceiveTimeout = [Math]::Min($left, 1000)
+        }
+        $ep = New-Object Net.IPEndPoint([Net.IPAddress]::Any, 0)
+        try { $bytes = $udp.Receive([ref]$ep) } catch { continue }
+        if ([Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min($bytes.Length, 19)) -eq "setup_network! echo") {
+            $script:udpEchoes++
+            continue
+        }
+        try {
+            $r = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+            if ($r.version) { $r | Add-Member -NotePropertyName from -NotePropertyValue $ep.Address.ToString() -Force; $last = $r }
+        } catch { }
+    }
+    if ($last) { Write-Log ("Jetson report: " + (ConvertTo-Json $last -Compress)) } else { Write-Log "Jetson report: none" }
+    return $last
+}
 $target = $prof.jetson.ip
 $timeout = if ($prof.move_cables) { 3000 } else { 1000 }
 
@@ -664,11 +745,86 @@ if (-not $prof.move_cables) {
     Add-Check "Management link" $(if (Test-Ping $mgmtJetson 2 1000) { "PASS" } else { "FAIL" }) "$mgmtPc -> $mgmtJetson"
 }
 
-$reached = $false
-for ($i = 0; $i -lt 10 -and -not $reached; $i++) { $reached = Test-Ping $target 1 $timeout }
-Add-Check "PC -> Jetson" $(if ($reached) { "PASS" } else { "FAIL" }) "$($prof.pc.ip) -> $target"
+if ($prof.move_cables) {
+    # Through the modems: PC -> GDT, Jetson -> ADT, PC -> Jetson, Jetson -> PC. There is no management link
+    # while the cables are on the modems, so the Jetson's part comes from its RF probe (rf_probe.py): it
+    # reports to this PC over UDP, and it counts and answers the UDP datagrams of the PC -> Jetson check.
+    # This PC reaches the Jetson at the ADT's radio address (the ADT passes everything on to the Jetson).
+    $udp = $null
+    try { $udp = New-Object Net.Sockets.UdpClient($ProbePort) }
+    catch { Say "  Note: UDP port $ProbePort is in use here - the Jetson's reports cannot be received." "Yellow" }
+    $listenFrom = Get-Date
+    $pcGw = Get-Gateway $prof.pc
+    $gdtOk = $pcGw -and (Test-Ping $pcGw.via 2 $timeout)
 
-if ($reached) {
+    $radio = Get-AdtRadioIp $prof
+    $pcTarget = if ($radio) { $radio } else { $prof.jetson.ip }
+    $udpSent = 0
+    if ($udp) {
+        for ($i = 1; $i -le 10; $i++) {
+            $b = [Text.Encoding]::ASCII.GetBytes("setup_network! udp $i")
+            try { [void]$udp.Send($b, $b.Length, $pcTarget, $ProbePort); $udpSent++ } catch { }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    # The Jetson reports once a second: wait a little, so that the report counts the datagrams above.
+    Start-Sleep -Milliseconds 1500
+    $until = (Get-Date).AddSeconds(3)
+    if ($listenFrom.AddSeconds(15) -gt $until) { $until = $listenFrom.AddSeconds(15) }
+    $probe = Read-ProbeReport $udp $until
+    if ($udp) { $udp.Close() }
+    $udpIn = if ($probe) { [int]$probe.pc_udp_in } else { 0 }
+    $reached = ($udpIn -gt 0) -or ($script:udpEchoes -gt 0)
+
+    if ($pcGw) {
+        Add-Check "PC -> GDT" $(if ($gdtOk) { "PASS" } else { "WARN" }) ("$($prof.pc.ip) -> $($pcGw.via)" + $(if (-not $gdtOk) { "  no answer (a modem may ignore ping)" } else { "" }))
+    }
+    if ($probe) {
+        $adtOk = "$($probe.gw_ok)" -eq "1"
+        Add-Check "Jetson -> ADT" $(if ($adtOk) { "PASS" } else { "WARN" }) ("$($probe.jetson) -> $($probe.gw)  (reported by the Jetson" + $(if ($adtOk) { ")" } else { ": no answer; a modem may ignore ping)" }))
+    } else {
+        Add-Check "Jetson -> ADT" "?" "unknown - no report from the Jetson"
+    }
+
+    Add-Check "PC -> Jetson" $(if ($reached) { "PASS" } else { "FAIL" }) "$($prof.pc.ip) -> $pcTarget  UDP $ProbePort"
+    $back = "$($script:udpEchoes)/$udpSent answers came back"
+    if (-not $udp) {
+        Add-Note "not tested: UDP port $ProbePort is in use on this PC" "Yellow"
+    } elseif ($probe -and "$($probe.udp_listen)" -ne "1") {
+        Add-Note "the Jetson could not listen on UDP $ProbePort; $back" "Yellow"
+    } elseif ($probe) {
+        $src = @("$($probe.pc_udp_from)" -split " " | Where-Object { $_ } | ForEach-Object { ($_ -split ":")[0] }) | Select-Object -First 1
+        if ($udpIn -gt 0) {
+            Add-Note "the Jetson got $udpIn/$udpSent datagrams (it sees this PC as $src); $back" $(if ($script:udpEchoes -gt 0) { "Gray" } else { "Yellow" })
+        } else {
+            $others = @("$($probe.echo_from)" -split " " | Where-Object { $_ } | ForEach-Object { $a, $n = $_ -split ":"; "$a x$n" })
+            $o = if ($others) { " (it did get pings from other computers: $($others -join ', '))" } else { "" }
+            Add-Note "none of the $udpSent datagrams reached the Jetson$o" "Yellow"
+        }
+    } elseif ($script:udpEchoes -gt 0) {
+        Add-Note "$back (no report from the Jetson)"
+    } else {
+        Add-Note "no answer, and no report from the Jetson" "DarkGray"
+    }
+
+    if ($probe) {
+        Add-Check "Jetson -> PC" "PASS" "$($probe.jetson) -> $($prof.pc.ip)  (the Jetson's report arrived from $($probe.from))"
+    } else {
+        Add-Check "Jetson -> PC" "FAIL" "$($prof.jetson.ip) -> $($prof.pc.ip)  no report from the Jetson in 15 s"
+        Add-Note "the Jetson's own results are shown in the next run, over the direct cable" "DarkGray"
+    }
+    if ($reached) {
+        # ping does not pass through the modems: only the web page (TCP), as a warning.
+        $web = Test-TcpPort $pcTarget 8080 ($timeout * 2)
+        Add-Check "iperf_web page" $(if ($web) { "PASS" } else { "WARN" }) $(if ($web) { "http://${pcTarget}:8080" } else { "http://${pcTarget}:8080 not answering" })
+    }
+} else {
+    $reached = $false
+    for ($i = 0; $i -lt 10 -and -not $reached; $i++) { $reached = Test-Ping $target 1 $timeout }
+    Add-Check "PC -> Jetson" $(if ($reached) { "PASS" } else { "FAIL" }) "$($prof.pc.ip) -> $target"
+}
+
+if ($reached -and -not $prof.move_cables) {
     $rtts = @()
     for ($i = 0; $i -lt 5; $i++) { $r = Send-Ping $target 32 $timeout; if ($r -and $r.Status -eq "Success") { $rtts += $r.RoundtripTime } }
     if ($rtts) { Add-Check "Round trip (32 B)" "INFO" ("avg {0:0} ms, max {1} ms" -f ($rtts | Measure-Object -Average).Average, ($rtts | Measure-Object -Maximum).Maximum) }
@@ -684,11 +840,9 @@ if ($reached) {
     elseif ($mtu -gt 0) { Add-Check "Path MTU" "WARN" "$mtu bytes - the link carries only $mtu bytes; TCP and the web page may stall" }
     else { Add-Check "Path MTU" "WARN" "even 576-byte packets do not pass; TCP and the web page may stall" }
 
-    if (-not $prof.move_cables) {
-        $back = Invoke-Jetson $mgmtJetson "ping -c 2 -W 1 $($prof.pc.ip) >/dev/null && echo ok"
-        $backOk = $back -contains "ok"
-        Add-Check "Jetson -> PC" $(if ($backOk) { "PASS" } else { "FAIL" }) ("$target -> $($prof.pc.ip)" + $(if (-not $backOk) { "  (Windows firewall blocks ping?)" } else { "" }))
-    }
+    $back = Invoke-Jetson $mgmtJetson "ping -c 2 -W 1 $($prof.pc.ip) >/dev/null && echo ok"
+    $backOk = $back -contains "ok"
+    Add-Check "Jetson -> PC" $(if ($backOk) { "PASS" } else { "FAIL" }) ("$target -> $($prof.pc.ip)" + $(if (-not $backOk) { "  (Windows firewall blocks ping?)" } else { "" }))
     $web = Test-TcpPort $target 8080 ($timeout * 2)
     Add-Check "iperf_web page" $(if ($web) { "PASS" } else { "WARN" }) $(if ($web) { "http://${target}:8080" } else { "not answering - is iperf_web running on the Jetson?" })
 }
@@ -710,7 +864,8 @@ $run = [pscustomobject][ordered]@{
 Say ""
 if ($verdict -eq "PASS") {
     Say "Result: PASS ($($choice.ToUpper())). Saved in last_run.json." "Green"
-    Say "Next: double-click start_server.bat (opens http://${target}:8080 on the PC and on the Jetson)" "Cyan"
+    $pageHost = if ($prof.move_cables) { $pcTarget } else { $target }
+    Say "Next: double-click start_server.bat (opens http://${pageHost}:8080 on the PC and on the Jetson)" "Cyan"
     Finish 0
 }
 Say "Result: FAIL ($($choice.ToUpper())). Saved in last_run.json." "Red"

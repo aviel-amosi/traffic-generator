@@ -36,7 +36,10 @@ if (Test-Path $lastRun) {
 }
 $prof = $profiles.profiles.$name
 $mgmt = $profiles.management.jetson
+$pcIp = $prof.pc.ip          # the page's Server IP when the Jetson is the client
 $jetsonIp = $prof.jetson.ip
+# RF: this PC reaches the Jetson at the ADT's radio address (the ADT passes everything on to the Jetson).
+if ($prof.move_cables -and $prof.PSObject.Properties["adt_radio_ip"] -and $prof.adt_radio_ip) { $jetsonIp = $prof.adt_radio_ip }
 # In RF the cables are on the modems and the management address does not answer: try the radio first.
 $candidates = if ($prof.move_cables) { @($jetsonIp, $mgmt) } else { @($mgmt, $jetsonIp) }
 
@@ -45,7 +48,8 @@ Say "Profile: $($name.ToUpper()) (from the last setup_network run)" "Cyan"
 # ---- 1. find the Jetson
 $addr = $null
 foreach ($a in $candidates) {
-    if (Test-Ping $a) { $addr = $a; break }
+    # Through the modems ping may not pass: then SSH's port answering is enough.
+    if ((Test-Ping $a) -or (Test-TcpPort $a 22)) { $addr = $a; break }
 }
 if (-not $addr) {
     Say "  WARN the Jetson does not answer at $($candidates -join ' or '). Is it on? Was setup_network.bat run?" "Yellow"
@@ -69,6 +73,17 @@ else
     for i in `$(seq 1 30); do up && break; sleep 0.5; done
     if up; then echo 'OK iperf_web started'; else echo 'ERROR iperf_web did not start:'; tail -n 5 /tmp/iperf_web.log; exit 4; fi
 fi
+# The page's Server IP = this PC's address in the profile (before the browser opens, so the page shows it).
+python3 - <<'PYEOF'
+import json, urllib.request
+try:
+    rq = urllib.request.Request("http://localhost:$webPort/api/params", data=json.dumps({"host": "$pcIp"}).encode(),
+                                headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(rq, timeout=5).read()
+    print("OK page: Server IP = $pcIp")
+except Exception as e:
+    print("WARN could not set the page's Server IP (%s) - an older iperf_web? Run deploy_jetson" % e)
+PYEOF
 [ "$browser" = yes ] || exit 0
 DISP=`$(who | awk -v u="`$(id -un)" '`$1==u && `$2 ~ /^:[0-9]+`$/ {print `$2; exit}')
 if [ -z "`$DISP" ]; then echo "WARN nobody is logged in to the Jetson's desktop as `$(id -un): no browser opened there"; exit 0; fi
@@ -94,11 +109,18 @@ foreach ($a in @($jetsonIp, $mgmt)) {
     if (Test-TcpPort $a $webPort) { $page = "http://${a}:$webPort"; break }
 }
 if ($page) {
+    # Also from here (e.g. when there is no SSH): the page's Server IP = this PC's address in the profile.
+    try {
+        $body = ConvertTo-Json @{ host = $pcIp } -Compress
+        Invoke-RestMethod -Method Post -Uri "$page/api/params" -ContentType "application/json" -Body $body -TimeoutSec 5 | Out-Null
+    } catch {
+        Say "  WARN could not set the page's Server IP to $pcIp - set it in the page (an older iperf_web? run deploy_jetson)" "Yellow"
+    }
     if (-not $NoBrowser) { Start-Process $page }
     Say "  Page: $page" "Green"
 } else {
     Say "  WARN the page does not answer at http://${jetsonIp}:$webPort" "Yellow"
 }
 Say ""
-Say "  In the page (Jetson = Client), Server IP = $($prof.pc.ip)"
+Say "  In the page (Jetson = Client), Server IP = $pcIp"
 exit 0

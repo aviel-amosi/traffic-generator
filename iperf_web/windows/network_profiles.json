@@ -25,12 +25,17 @@
       "description": "PC -> GDT ~~ radio ~~ ADT -> Jetson",
       "confirmed": true,
       "move_cables": true,
+      "adt_radio_ip": "20.20.1.105",
       "pc": {
         "ip": "172.25.1.10",
         "prefix": 24,
         "routes": [
           {
             "to": "0.0.0.0/0",
+            "via": "172.25.1.254"
+          },
+          {
+            "to": "20.20.1.105/32",
             "via": "172.25.1.254"
           }
         ]

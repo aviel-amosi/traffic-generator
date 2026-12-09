@@ -293,6 +293,19 @@ class TestEndToEnd(unittest.TestCase):
                 return
         self.fail("Stop did not end the endless test")
 
+    def test_8_set_server_ip(self):
+        # start_server.bat sets the page's Server IP for the current network profile.
+        before = self.get("/api/info")["params"]
+        r = self.post("/api/params", {"host": "172.25.1.10", "not_a_setting": "x"})
+        self.assertTrue(r["ok"])
+        after = self.get("/api/info")["params"]
+        self.assertEqual(after["host"], "172.25.1.10")
+        self.assertNotIn("not_a_setting", after)
+        for k in ("proto", "port", "time", "mode"):
+            self.assertEqual(after[k], before[k], k)
+        with open(os.path.join(self.home, ".iperf_web.json")) as f:
+            self.assertEqual(json.load(f)["host"], "172.25.1.10")
+
 
 # --------------------------------------------------------------------------
 # The page in the Jetson's real browser (Chromium 85), over SSH
