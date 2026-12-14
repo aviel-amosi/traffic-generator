@@ -11,4 +11,12 @@ if ! python3 -c "import gi; gi.require_version('Gst', '1.0')" 2>/dev/null; then
     echo "python3-gi (GStreamer for Python) was not found. It comes with JetPack."
     exit 1
 fi
-exec python3 video_tx.py "$@"
+# Each run is also written to logs/jetson_tx_<time>.csv (per second + summary); the PC's
+# TrafficGenerator History copies them over SSH. --csv FILE chooses another file.
+CSV=()
+case " $* " in *" --csv "*) ;; *)
+    mkdir -p logs
+    ls -1 logs/jetson_tx_*.csv 2>/dev/null | sort -r | tail -n +101 | xargs -r rm -f
+    CSV=(--csv "logs/jetson_tx_$(date +%Y-%m-%d_%H%M%S).csv") ;;
+esac
+exec python3 video_tx.py "${CSV[@]}" "$@"

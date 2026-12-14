@@ -20,13 +20,36 @@ Examples:
   ./run_sender.sh --source csi --width 1920 --height 1080 --fps 30 --bitrate 8M
   ./run_sender.sh --source usb --device /dev/video1 --usb-format mjpeg
   ./run_sender.sh --source test --host 192.168.1.180
+  ./run_sender.sh --file clip.mp4 --mode encode --scale 1280x720 --rate 15
+
+For the Traffic Generator app (--events): the per-second values, the start of
+every pass over the file and the summary are printed as "##TG {json}" lines, and
+commands are read from stdin: "t <text>" is answered with this clock ("clock"),
+"q" or the end of stdin stops the sender. The app uses the clock and the
+timestamps to measure the delay and to keep its own copy of the file in step.
+--watchdog N stops the sender when no command came for N seconds: when the link
+drops, the SSH session's end may not reach the Jetson for many minutes. --ssrc N
+sets the RTP stream id, so the app can tell this stream from any other on its port.
+
+--pace-kbps N spreads the packets over time at no more than N kbit/s (counted with the
+UDP/IP headers), instead of sending every frame as one burst at the line rate: a narrow
+radio drops much of a burst, above all the large first keyframe of every pass over a file.
+Give it more than the video's own rate (the app uses 1.5x); packets wait meanwhile, and
+when more than 2 s are waiting new ones are dropped and counted (pace drops).
+
+--encode-only OUT (a file with --mode encode) sends nothing: it encodes one pass of the
+file with the same pipeline as a session would, as fast as it can, into OUT (raw H.264 /
+H.265). The app shows that copy next to what arrived, so a difference comes from the link
+and not from the encoder.
 
 Needs JetPack (GStreamer + python3-gi). Stop with Ctrl+C: a summary is printed.
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import gi
@@ -36,7 +59,8 @@ gi.require_version("GstPbutils", "1.0")
 from gi.repository import GLib, Gst, GstPbutils  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from video_rx import cpu_temp, cpu_times, default_iface, green, read_int, red, yellow  # noqa: E402
+from pacer import Pacer  # noqa: E402
+from video_rx import CsvLog, cpu_temp, cpu_times, default_iface, green, read_int, red, yellow  # noqa: E402
 
 DEFAULT_PC = "192.168.1.180"
 
@@ -74,16 +98,71 @@ def probe_file(path):
     return codec, v.get_width(), v.get_height(), fps
 
 
+# ---------------------------------------------------------------- --events
+EVENTS = False
+_emit_lock = threading.Lock()
+
+
+def emit(kind, **values):
+    """One '##TG {json}' line for the app (--events only)."""
+    if not EVENTS:
+        return
+    values["type"] = kind
+    with _emit_lock:
+        sys.stdout.write("##TG " + json.dumps(values) + "\n")
+        sys.stdout.flush()
+
+
+def die(msg):
+    """A fatal problem: the red line as before, and for the app an 'error' event."""
+    print(red(msg))
+    emit("error", text=msg)
+    return 1
+
+
+def mpeg_time(ns):
+    """GStreamer time (ns) in the 90 kHz units of MPEG-TS."""
+    return int(round(ns * 9 / 100000.0))
+
+
+def first_pes_pts(data):
+    """PTS (90 kHz, 33 bits) of the first video frame that starts in this RTP packet, or None."""
+    if len(data) < 12 or data[0] >> 6 != 2:
+        return None
+    off = 12 + 4 * (data[0] & 0x0F)
+    if data[0] & 0x10 and len(data) >= off + 4:
+        off += 4 + 4 * int.from_bytes(data[off + 2:off + 4], "big")
+    while off + 188 <= len(data):
+        p = data[off:off + 188]
+        off += 188
+        if p[0] != 0x47 or not p[1] & 0x40:
+            continue
+        afc = (p[3] >> 4) & 3
+        start = 4
+        if afc & 2:
+            start = 5 + p[4]
+        if not afc & 1 or start + 14 > 188:
+            continue
+        if p[start] == 0 and p[start + 1] == 0 and p[start + 2] == 1 and 0xE0 <= p[start + 3] <= 0xEF \
+                and p[start + 7] & 0x80:
+            b = p[start + 9:start + 14]
+            return ((b[0] >> 1) & 7) << 30 | b[1] << 22 | (b[2] >> 1) << 15 | b[3] << 7 | b[4] >> 1
+    return None
+
+
 def q(path):
     """Quote a file name for gst_parse_launch."""
     return '"%s"' % path.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def encoder(codec, bitrate, gop_frames):
+def encoder(codec, bitrate, gop_frames, vbv_ms=0):
     enc = "nvv4l2h265enc" if codec == "h265" else "nvv4l2h264enc"
     parse = "h265parse" if codec == "h265" else "h264parse"
-    return ("%s bitrate=%d control-rate=1 iframeinterval=%d insert-sps-pps=true maxperf-enable=true "
-            "! %s config-interval=-1" % (enc, bitrate, max(1, gop_frames), parse))
+    # vbv-size bounds how far one frame may go above the average: the encoder's default (4 Mbit)
+    # lets a keyframe hold seconds of video, sent as one burst that a narrow radio drops.
+    vbv = " vbv-size=%d" % max(1000, bitrate * vbv_ms // 1000) if vbv_ms > 0 else ""
+    return ("%s bitrate=%d control-rate=1 iframeinterval=%d insert-sps-pps=true maxperf-enable=true%s "
+            "! %s config-interval=-1" % (enc, bitrate, max(1, gop_frames), vbv, parse))
 
 
 def build_pipeline(args):
@@ -102,12 +181,21 @@ def build_pipeline(args):
             src = "filesrc location=%s ! parsebin ! %s config-interval=-1 ! %s" % (q(args.file), parse, caps)
             return src, what + ", sent as is", codec, fps, True
         out = args.codec
-        src = ("filesrc location=%s ! decodebin ! nvvidconv ! video/x-raw(memory:NVMM),format=I420 ! %s"
-               % (q(args.file), encoder(out, args.bitrate, gop(fps))))
-        return src, what + ", re-encoded to %s %s" % (out, args.bitrate_text), out, fps, True
+        size = rate = note = ""
+        if args.scale:
+            size = ",width=%d,height=%d" % args.scale
+            note += " %dx%d" % args.scale
+        if args.rate:
+            # videorate drops or repeats frames; the size is changed by nvvidconv
+            rate = "videorate ! video/x-raw(ANY),framerate=%d/1 ! " % args.rate
+            fps = float(args.rate)
+            note += " %d fps" % args.rate
+        src = ("filesrc location=%s ! decodebin ! %snvvidconv ! video/x-raw(memory:NVMM),format=I420%s ! %s"
+               % (q(args.file), rate, size, encoder(out, args.bitrate, gop(fps), args.vbv_ms)))
+        return src, what + ", re-encoded to %s %s%s" % (out, args.bitrate_text, note), out, fps, True
 
     w, h, fps, out = args.width, args.height, args.fps, args.codec
-    enc = encoder(out, args.bitrate, gop(fps))
+    enc = encoder(out, args.bitrate, gop(fps), args.vbv_ms)
     if args.source == "csi":
         src = ("nvarguscamerasrc sensor-id=%d ! video/x-raw(memory:NVMM),width=%d,height=%d,framerate=%d/1,"
                "format=NV12 ! %s" % (args.sensor_id, w, h, fps, enc))
@@ -133,16 +221,30 @@ def build_pipeline(args):
 class Counters:
     def __init__(self):
         self.pkts = self.bytes = self.frames = self.keys = 0
+        # --events: the muxer writes its own timestamps, shifted from GStreamer's by a constant
+        # that is measured on the first frame: pes = mpeg_time(gst) + shift.
+        self.shift = None
+        self.first = None           # GStreamer time of the first frame
+        self.stamp = None           # (GStreamer decode time, this clock) of the newest frame
+        self.on_shift = None        # called once, when the shift is known
+
+    def _seen(self, buf):
+        if self.shift is None and EVENTS and self.first is not None:
+            pts = first_pes_pts(buf.extract_dup(0, buf.get_size()))
+            if pts is not None:
+                self.shift = pts - mpeg_time(self.first)
+                if self.on_shift:
+                    self.on_shift()
+        self.pkts += 1
+        self.bytes += buf.get_size()
 
     def on_packet(self, pad, info):
         if info.type & Gst.PadProbeType.BUFFER_LIST:
             blist = info.get_buffer_list()
             for i in range(blist.length()):
-                self.pkts += 1
-                self.bytes += blist.get(i).get_size()
+                self._seen(blist.get(i))
         else:
-            self.pkts += 1
-            self.bytes += info.get_buffer().get_size()
+            self._seen(info.get_buffer())
         return Gst.PadProbeReturn.OK
 
     def on_frame(self, pad, info):
@@ -150,7 +252,48 @@ class Counters:
         self.frames += 1
         if not buf.has_flags(Gst.BufferFlags.DELTA_UNIT):
             self.keys += 1
+        if EVENTS:
+            none = Gst.CLOCK_TIME_NONE
+            if self.first is None and (buf.pts != none or buf.dts != none):
+                self.first = buf.pts if buf.pts != none else buf.dts
+            t = buf.dts if buf.dts != none else buf.pts
+            if t != none:
+                self.stamp = (t, time.time())
         return Gst.PadProbeReturn.OK
+
+    def pes(self, ns):
+        """GStreamer time as the stream carries it (33 bits), or None before the first frame left."""
+        return None if self.shift is None else (mpeg_time(ns) + self.shift) & 0x1FFFFFFFF
+
+
+def encode_only(args, src, what, codec, fps):
+    """One pass of the file, encoded as a session would encode it, into a file; nothing is sent."""
+    if not args.file or args.mode != "encode" or "enc " not in src:
+        return die("--encode-only needs --file and --mode encode")
+    out = os.path.abspath(os.path.expanduser(args.encode_only))
+    text = "%s ! video/x-%s,stream-format=byte-stream ! filesink location=%s sync=false" % (src, codec, q(out))
+    try:
+        pipe = Gst.parse_launch(text)
+    except GLib.Error as e:
+        return die("Cannot build the pipeline: %s" % e)
+    t0 = time.time()
+    print("Encoding %s into %s" % (what, out))
+    if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+        pipe.set_state(Gst.State.NULL)
+        return die("The pipeline did not start (cannot play the file).")
+    msg = pipe.get_bus().timed_pop_filtered(600 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
+    pipe.set_state(Gst.State.NULL)
+    if msg is None:
+        return die("Encoding took more than 10 minutes: stopped.")
+    if msg.type == Gst.MessageType.ERROR:
+        err, _ = msg.parse_error()
+        return die("GStreamer error: %s (%s)" % (err.message, msg.src.get_name()))
+    size = os.path.getsize(out) if os.path.isfile(out) else 0
+    if not size:
+        return die("The encoder wrote nothing.")
+    print(green("Done in %.1f s: %d bytes" % (time.time() - t0, size)))
+    emit("encoded", file=out, bytes=size, codec=codec, fps=fps, seconds=round(time.time() - t0, 2))
+    return 0
 
 
 HEADER = "time      out-Mbps  pkt/s  fps    keyfr  loops  eth-tx-Mbps  tx-drop  CPU   temp"
@@ -179,7 +322,41 @@ def main():
     ap.add_argument("--dscp", type=int, default=-1, help="DSCP value for the packets, e.g. 46 (EF)")
     ap.add_argument("--once", action="store_true", help="play the file once instead of looping")
     ap.add_argument("--iface", default=None, help="network interface (auto: the 192.168.1.x one)")
+    ap.add_argument("--csv", default=None, help="also write the per-second values and the summary to this CSV file")
+    ap.add_argument("--scale", default=None, help="file with --mode encode: picture size to send, e.g. 1280x720 "
+                                                  "(default: as in the file)")
+    ap.add_argument("--rate", type=int, default=0, help="file with --mode encode: frames per second to send "
+                                                        "(default: as in the file)")
+    ap.add_argument("--events", action="store_true", help="for the Traffic Generator app: '##TG {json}' lines, "
+                                                          "commands on stdin (it must stay open)")
+    ap.add_argument("--watchdog", type=float, default=0, help="with --events: stop when no command came on stdin "
+                                                              "for this many seconds (the app sends one every 5 s)")
+    ap.add_argument("--ssrc", type=int, default=-1, help="RTP stream id, 1..2147483647 (default: random)")
+    ap.add_argument("--vbv-ms", type=int, default=0, help="with encoding: the largest a frame may be, as milliseconds "
+                                                          "of the bitrate (e.g. 250). Smaller = smaller bursts on a keyframe; "
+                                                          "0 = the encoder's default (4 Mbit)")
+    ap.add_argument("--ts-per-packet", type=int, default=7, choices=range(1, 8), metavar="1..7",
+                    help="MPEG-TS packets (188 bytes) in each RTP packet: 7 = 1328 bytes (default), 1 = 200 bytes. "
+                         "Smaller packets pass links with a small MTU unsplit")
+    ap.add_argument("--encode-only", default=None, metavar="OUT",
+                    help="file with --mode encode: encode one pass into OUT (raw H.264/H.265) and send nothing")
+    ap.add_argument("--pace-kbps", type=int, default=0, help="send at no more than this many kbit/s, spread evenly "
+                                                             "instead of one burst per frame (default 0: no pacing)")
     args = ap.parse_args()
+    global EVENTS
+    EVENTS = args.events
+    if args.scale:
+        try:
+            w, h = args.scale.lower().split("x")
+            args.scale = (int(w), int(h))
+            if not (16 <= args.scale[0] <= 4096 and 16 <= args.scale[1] <= 4096):
+                raise ValueError
+        except ValueError:
+            ap.error("bad --scale: %s (example: 1280x720)" % args.scale)
+    if args.rate and not 1 <= args.rate <= 120:
+        ap.error("bad --rate: %d" % args.rate)
+    if args.pace_kbps and not 50 <= args.pace_kbps <= 200000:
+        ap.error("bad --pace-kbps: %d (50..200000)" % args.pace_kbps)
 
     if args.source is None:
         args.source = "file" if args.file else "test"
@@ -188,14 +365,12 @@ def main():
             ap.error("--source file needs --file PATH")
         args.file = os.path.abspath(os.path.expanduser(args.file))
         if not os.path.isfile(args.file):
-            print(red("File not found: %s" % args.file))
-            return 1
+            return die("File not found: %s" % args.file)
     else:
         args.file = None
     if args.source == "usb" and not os.path.exists(args.device):
         cams = sorted(p for p in os.listdir("/dev") if p.startswith("video"))
-        print(red("%s does not exist. Cameras found: %s" % (args.device, ", ".join(cams) or "none")))
-        return 1
+        return die("%s does not exist. Cameras found: %s" % (args.device, ", ".join(cams) or "none"))
     try:
         args.bitrate_text = args.bitrate
         args.bitrate = parse_bitrate(args.bitrate)
@@ -208,12 +383,20 @@ def main():
     try:
         src, what, codec, nominal_fps, is_file = build_pipeline(args)
     except (GLib.Error, RuntimeError) as e:
-        print(red("Cannot read the video: %s" % e))
-        return 1
+        return die("Cannot read the video: %s" % e)
+    if args.encode_only:
+        return encode_only(args, src, what, codec, nominal_fps)
 
-    # 1328-byte RTP packets = 12 RTP header + 7 x 188 TS packets, like the PC sender.
-    send = ("identity name=frames ! mpegtsmux alignment=7 ! rtpmp2tpay pt=33 mtu=1328 "
-            "! udpsink name=sink host=%s port=%d qos-dscp=%d" % (host, args.port, args.dscp))
+    # RTP packets of 12 RTP header + N x 188 TS packets: 1328 bytes with the default 7, like the PC sender.
+    ssrc = " ssrc=%d" % args.ssrc if 0 < args.ssrc < 2 ** 31 else ""
+    n_ts = args.ts_per_packet
+    if args.pace_kbps:
+        # the packets go to Python, which sends them evenly (pacer.py) instead of udpsink at once
+        sink = "appsink name=sink emit-signals=true max-buffers=0 drop=false"
+    else:
+        sink = "udpsink name=sink host=%s port=%d qos-dscp=%d" % (host, args.port, args.dscp)
+    send = ("identity name=frames ! mpegtsmux alignment=%d ! rtpmp2tpay pt=33 mtu=%d%s ! %s"
+            % (n_ts, 12 + 188 * n_ts, ssrc, sink))
     if is_file:
         # A file is read in its own pipeline, paced to real time by the appsink, and
         # handed to the sending pipeline. Looping restarts only the reading side: the
@@ -229,7 +412,7 @@ def main():
         if read_text:
             Gst.parse_launch(read_text)          # check it once; a fresh copy is built per pass
     except GLib.Error as e:
-        print(red("Cannot build the pipeline: %s" % e))
+        die("Cannot build the pipeline: %s" % e)
         print(read_text or send_text)
         return 1
 
@@ -237,6 +420,19 @@ def main():
     pipe.get_by_name("sink").get_static_pad("sink").add_probe(
         Gst.PadProbeType.BUFFER | Gst.PadProbeType.BUFFER_LIST, cnt.on_packet)
     pipe.get_by_name("frames").get_static_pad("src").add_probe(Gst.PadProbeType.BUFFER, cnt.on_frame)
+    pacer = None
+    if args.pace_kbps:
+        pacer = Pacer(host, args.port, args.pace_kbps, args.dscp, burst_bytes=2 * (40 + 188 * n_ts))
+
+        def on_packet(sink):
+            sample = sink.emit("pull-sample")
+            if sample is None:
+                return Gst.FlowReturn.EOS
+            buf = sample.get_buffer()
+            pacer.put(buf.extract_dup(0, buf.get_size()))
+            return Gst.FlowReturn.OK
+
+        pipe.get_by_name("sink").connect("new-sample", on_packet)
 
     loop = GLib.MainLoop()
     state = {"loops": 0, "error": None}
@@ -247,6 +443,7 @@ def main():
             err, dbg = msg.parse_error()
             state["error"] = "%s (%s)" % (err.message, msg.src.get_name())
             print(red("\nGStreamer error: " + state["error"]))
+            emit("error", text="GStreamer error: " + state["error"])
             if dbg:
                 print(dbg.splitlines()[0][:200])
             loop.quit()
@@ -290,6 +487,8 @@ def main():
                 # continue the timeline right after the last frame of the previous pass
                 ts["offset"] = ts["last"] + ts["dur"] - t
                 ts["new_loop"] = False
+                # where this pass starts in the stream's own timestamps (file time 0)
+                emit("loop", n=state["loops"], base=cnt.pes(ts["offset"]))
             if valid(buf.pts):
                 buf.pts += ts["offset"]
             if valid(buf.dts):
@@ -323,6 +522,46 @@ def main():
             return False
 
         rd["p"] = new_reader()
+        cnt.on_shift = lambda: emit("loop", n=0, base=cnt.pes(0))
+
+    if EVENTS:
+        # Commands from the app, one per line. The end of stdin (the app or the SSH session
+        # is gone) stops the sender, so the Jetson never keeps sending on its own.
+        pending = {"text": b"", "heard": time.time()}
+
+        def on_stdin(fd, cond):
+            try:
+                data = os.read(fd, 4096) if cond & GLib.IO_IN else b""
+            except OSError:
+                data = b""
+            now = time.time()
+            if not data:
+                loop.quit()
+                return False
+            pending["text"] += data
+            pending["heard"] = now
+            while b"\n" in pending["text"]:
+                line, pending["text"] = pending["text"].split(b"\n", 1)
+                line = line.decode("ascii", "replace").strip()
+                if line == "q":
+                    loop.quit()
+                    return False
+                if line.startswith("t "):
+                    emit("clock", id=line[2:], t=now)
+            return True
+
+        GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, on_stdin)
+
+        if args.watchdog > 0:
+            def watchdog():
+                if time.time() - pending["heard"] > args.watchdog:
+                    print("No word from the app for %g s (the link or the SSH session is gone): stopping." % args.watchdog)
+                    sys.stdout.flush()
+                    loop.quit()
+                    return False
+                return True
+
+            GLib.timeout_add_seconds(1, watchdog)
 
     for s in (2, 15, 1):      # SIGINT, SIGTERM, SIGHUP
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, s, lambda *a: (loop.quit(), False)[1])
@@ -330,7 +569,11 @@ def main():
     print("Sending %s" % what)
     print("  to rtp://%s:%d  (MPEG-TS in RTP)%s, interface %s" %
           (host, args.port, ", DSCP %d" % args.dscp if args.dscp >= 0 else "", iface))
+    if pacer:
+        print("  paced: at most %d kbit/s, spread evenly" % args.pace_kbps)
     print("Start pc_receiver.bat on the PC to see the video. Ctrl+C to stop.\n")
+    emit("start", what=what, codec=codec, fps=nominal_fps, host=host, port=args.port, file=bool(is_file),
+         pace_kbps=args.pace_kbps or None)
 
     # Resolve the PC's MAC address first: while ARP is pending Linux keeps only 3
     # packets, so the first keyframe (with SPS/PPS) would be cut and the PC would
@@ -339,18 +582,19 @@ def main():
 
     if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE or (
             rd["p"] is not None and rd["p"].set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE):
-        print(red("The pipeline did not start (%s)." % ("cannot play the file" if is_file else
-                                                         "camera busy or missing?")))
+        die("The pipeline did not start (%s)." % ("cannot play the file" if is_file else "camera busy or missing?"))
         for p in (rd["p"], pipe):
             if p is not None:
                 p.set_state(Gst.State.NULL)
         return 1
 
     tx_path = "/sys/class/net/%s/statistics/" % iface
-    prev = {"pkts": 0, "bytes": 0, "frames": 0, "keys": 0,
+    prev = {"pkts": 0, "bytes": 0, "frames": 0, "keys": 0, "pace_drop": 0,
             "eth": read_int(tx_path + "tx_bytes"), "drop": read_int(tx_path + "tx_dropped"),
             "cpu": cpu_times()}
     totals = {"lines": 0, "fps_sum": 0.0, "fps_n": 0, "start": time.time()}
+    csv = CsvLog(args.csv, "jetson_tx", ["time", "out_mbps", "pkt_s", "fps", "keyframes", "loops",
+                                         "eth_tx_mbps", "tx_drop", "cpu_pct", "temp_c"])
 
     def tick():
         p, b, f, k = cnt.pkts, cnt.bytes, cnt.frames, cnt.keys
@@ -362,8 +606,12 @@ def main():
         drop_d = drop - prev["drop"] if drop is not None and prev["drop"] is not None else None
         fps = f - prev["frames"]
         temp = cpu_temp()
-        if totals["lines"] % 20 == 0:
-            print(HEADER)
+        if totals["lines"] % 20 == 0 and not EVENTS:
+            print(HEADER + ("  pace-ms  pace-drop" if pacer else ""))
+        pace_ms = pace_drop = None
+        if pacer:
+            pace_ms, pace_drop = pacer.peak_ms(), pacer.dropped - prev["pace_drop"]
+            prev["pace_drop"] = pacer.dropped
         totals["lines"] += 1
         if p == prev["pkts"]:
             rate = red("NOT SENDING".ljust(15))
@@ -374,12 +622,25 @@ def main():
         fps_txt = "%-5d" % fps
         if nominal_fps and p != prev["pkts"] and fps < nominal_fps * 0.8:
             fps_txt = yellow(fps_txt)
-        print("%s  %s  %s  %-5d  %-5d  %-11s  %-7s  %s  %s" % (
-            time.strftime("%H:%M:%S"), rate, fps_txt, k - prev["keys"], state["loops"],
-            ("%.1f" % eth_mbps) if eth_mbps is not None else "n/a",
-            (red("+%d" % drop_d) if drop_d else "+0") if drop_d is not None else "n/a",
-            ("%3.0f%%" % cpu_pct) if cpu_pct is not None else " n/a",
-            ("%4.1fC" % temp) if temp is not None else "n/a"), flush=True)
+        if EVENTS:
+            # the same values, and one (timestamp, clock) pair: when that frame was handed to the network
+            stamp = cnt.stamp
+            emit("tx", out_mbps=round((b - prev["bytes"]) * 8 / 1e6, 3), pkt_s=p - prev["pkts"], fps=fps,
+                 keyframes=k - prev["keys"], loops=state["loops"],
+                 eth_tx_mbps=round(eth_mbps, 3) if eth_mbps is not None else None, tx_drop=drop_d,
+                 cpu_pct=round(cpu_pct, 1) if cpu_pct is not None else None, temp_c=temp,
+                 dts=cnt.pes(stamp[0]) if stamp else None, wall=stamp[1] if stamp else None,
+                 pace_ms=round(pace_ms) if pacer else None, pace_drop=pace_drop)
+        else:
+            print("%s  %s  %s  %-5d  %-5d  %-11s  %-7s  %s  %s" % (
+                time.strftime("%H:%M:%S"), rate, fps_txt, k - prev["keys"], state["loops"],
+                ("%.1f" % eth_mbps) if eth_mbps is not None else "n/a",
+                (red("+%d" % drop_d) if drop_d else "+0") if drop_d is not None else "n/a",
+                ("%3.0f%%" % cpu_pct) if cpu_pct is not None else " n/a",
+                ("%4.1fC" % temp) if temp is not None else "n/a")
+                + ("  %7.0f  %s" % (pace_ms, red("+%d" % pace_drop) if pace_drop else "+0") if pacer else ""), flush=True)
+        csv.row(time.strftime("%H:%M:%S"), (b - prev["bytes"]) * 8 / 1e6, p - prev["pkts"], fps, k - prev["keys"],
+                state["loops"], eth_mbps, drop_d, cpu_pct, temp)
         prev.update(pkts=p, bytes=b, frames=f, keys=k, eth=eth, drop=drop, cpu=cpu)
         return True
 
@@ -391,6 +652,8 @@ def main():
     if rd["p"] is not None:
         rd["p"].set_state(Gst.State.NULL)
     pipe.set_state(Gst.State.NULL)
+    if pacer:
+        pacer.close(flush_s=2.5)        # what still waits (--once: the end of the file)
 
     dur = time.time() - totals["start"]
     print("\n=== Summary (%.0f s) ===" % dur)
@@ -401,6 +664,27 @@ def main():
         print("Average fps:       %.1f" % (totals["fps_sum"] / totals["fps_n"]))
     if is_file:
         print("File loops:        %d" % state["loops"])
+    if pacer:
+        print("Paced:             at most %d kbit/s, %d packets dropped by the pacing" % (args.pace_kbps, pacer.dropped))
+    csv.summary("duration_s", round(dur))
+    csv.summary("packets", cnt.pkts)
+    csv.summary("mb", cnt.bytes / 1e6)
+    csv.summary("avg_mbps", cnt.bytes * 8 / 1e6 / max(dur, 1))
+    csv.summary("frames", cnt.frames)
+    csv.summary("keyframes", cnt.keys)
+    csv.summary("avg_fps", totals["fps_sum"] / totals["fps_n"] if totals["fps_n"] else None)
+    if is_file:
+        csv.summary("loops", state["loops"])
+    if pacer:
+        csv.summary("pace_kbps", args.pace_kbps)
+        csv.summary("pace_drop", pacer.dropped)
+    if state["error"]:
+        csv.summary("error", state["error"])
+    csv.close()
+    emit("end", duration_s=round(dur), packets=cnt.pkts, mb=round(cnt.bytes / 1e6, 3),
+         avg_mbps=round(cnt.bytes * 8 / 1e6 / max(dur, 1), 3), frames=cnt.frames, keyframes=cnt.keys,
+         avg_fps=round(totals["fps_sum"] / totals["fps_n"], 2) if totals["fps_n"] else None,
+         loops=state["loops"], error=state["error"], pace_drop=pacer.dropped if pacer else None)
     if state["error"]:
         print(red("Stopped by an error: %s" % state["error"]))
         return 1

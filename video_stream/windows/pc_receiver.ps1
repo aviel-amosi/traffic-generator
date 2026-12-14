@@ -87,7 +87,12 @@ Write-Host " Next: run jetson_sender.bat.  To stop: Ctrl+C (prints a summary)."
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
 
-$rxArgs = @("$PSScriptRoot\pc_video_rx.py", "--port", $Port)
+# Each run is also written to logs\pc_rx_<time>.csv (per second + summary): the app's History shows it.
+$logDir = Join-Path $PSScriptRoot "logs"
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+Get-ChildItem $logDir -Filter "pc_rx_*.csv" | Sort-Object Name -Descending | Select-Object -Skip 100 | Remove-Item -ErrorAction SilentlyContinue
+$csv = Join-Path $logDir ("pc_rx_" + (Get-Date -Format "yyyy-MM-dd_HHmmss") + ".csv")
+$rxArgs = @("$PSScriptRoot\pc_video_rx.py", "--port", $Port, "--csv", $csv)
 if ($NoVideo) { $rxArgs += "--no-video" } else { $rxArgs += @("--ffplay", $ffplay) }
 & $python @rxArgs
 Write-Host ""

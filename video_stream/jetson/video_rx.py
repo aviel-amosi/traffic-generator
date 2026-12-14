@@ -239,6 +239,47 @@ class Decoder:
                 os.killpg(self.proc.pid, signal.SIGKILL)
 
 
+# ---------------------------------------------------------------- --csv
+class CsvLog:
+    """--csv FILE: one row per second with the values of the console line, and at the end the
+    summary as '# key,value' rows. TrafficGenerator's History reads these files. Without --csv
+    nothing is written."""
+
+    def __init__(self, path, side, columns):
+        self.f = None
+        if not path:
+            return
+        d = os.path.dirname(os.path.abspath(path))
+        if not os.path.isdir(d):
+            os.makedirs(d)
+        self.f = open(path, "w", newline="")
+        self.f.write("# side,%s\n# started,%s\n" % (side, time.strftime("%Y-%m-%d %H:%M:%S")))
+        self.f.write(",".join(columns) + "\n")
+        self.f.flush()
+
+    @staticmethod
+    def _cell(v):
+        if v is None:
+            return ""
+        if isinstance(v, float):
+            return "%.3f" % v
+        return str(v).replace(",", ";").replace("\n", " ")
+
+    def row(self, *values):
+        if self.f:
+            self.f.write(",".join(self._cell(v) for v in values) + "\n")
+            self.f.flush()
+
+    def summary(self, key, value):
+        if self.f:
+            self.f.write("# %s,%s\n" % (key, self._cell(value)))
+
+    def close(self):
+        if self.f:
+            self.f.close()
+            self.f = None
+
+
 # ---------------------------------------------------------------- main
 HEADER = ("time      in-Mbps  pkt/s  lost(+/total)   reorder(+/total)  fps   dec-drop  "
           "NIC-fifo(+/total)  sock-drop  UDP-bufErr+  eth-rx-Mbps  CPU   temp")
@@ -262,6 +303,7 @@ def main():
                     help="jitter buffer in ms: how long to wait for out-of-order packets (200)")
     ap.add_argument("--iface", default=None, help="network interface (auto: the 192.168.1.x one)")
     ap.add_argument("--no-video", action="store_true", help="only count, do not decode")
+    ap.add_argument("--csv", default=None, help="also write the per-second values and the summary to this CSV file")
     args = ap.parse_args()
 
     iface = args.iface or default_iface()
@@ -279,6 +321,8 @@ def main():
 
     dec = None if args.no_video else Decoder(args.fwd_port, args.codec, args.sink, args.jitter)
     rtp = RtpSeqStats(jitter_ms=args.jitter)
+    csv = CsvLog(args.csv, "jetson_rx", ["time", "in_mbps", "pkt_s", "lost", "reorder", "fps", "dec_drop",
+                                         "nic_fifo", "sock_drop", "udp_buf_err", "eth_rx_mbps", "cpu_pct", "temp_c"])
 
     stop = {"now": False}
 
@@ -363,6 +407,9 @@ def main():
             ("%4.1fC" % temp) if temp is not None else "n/a",
         )
         print(line, flush=True)
+        csv.row(time.strftime("%H:%M:%S"), sec_bytes * 8 / 1e6, sec_pkts, rtp.lost - lost_prev,
+                rtp.reordered - reord_prev, dec.fps if dec else None, dec.dropped if dec else None,
+                fifo_d, sdrop, buf_d, eth_mbps, cpu_pct, temp)
         if dec and dec.error:
             print(red("GStreamer: " + dec.error))
             dec.error = None
@@ -404,6 +451,21 @@ def main():
         print("UDP buffer errors: %d (all sockets, including iperf3)" % (buf_end - buf0))
     if rtp.not_rtp:
         print(yellow("Not RTP:           %d packets (is the sender using -f rtp_mpegts?)" % rtp.not_rtp))
+    csv.summary("duration_s", round(dur))
+    csv.summary("packets", rtp.received)
+    csv.summary("mb", total_bytes / 1e6)
+    csv.summary("avg_mbps", total_bytes * 8 / 1e6 / max(dur, 1))
+    csv.summary("lost", rtp.lost)
+    csv.summary("lost_pct", 100.0 * rtp.lost / expected if expected else 0.0)
+    csv.summary("reordered", rtp.reordered)
+    csv.summary("max_delay_ms", rtp.max_delay * 1000)
+    csv.summary("late", rtp.late)
+    csv.summary("duplicates", rtp.duplicates)
+    csv.summary("restarts", rtp.restarts)
+    csv.summary("avg_fps", fps_sum / fps_n if fps_n else None)
+    csv.summary("nic_fifo", fifo_end - fifo0 if fifo_end is not None and fifo0 is not None else None)
+    csv.summary("udp_buf_errors", buf_end - buf0 if buf_end is not None and buf0 is not None else None)
+    csv.close()
     return 0
 
 

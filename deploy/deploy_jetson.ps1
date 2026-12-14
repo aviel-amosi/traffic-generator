@@ -20,6 +20,7 @@ param(
     [string]$Target = "jetson",
     [string]$IperfWebDir = "Desktop/iperf_gui/jetson_web",   # relative to /home/nvidia
     [string]$VideoDir = "video_stream",                      # relative to /home/nvidia
+    [string]$Address = "",                                   # reach the Jetson at this address (start_server -UpdateJetson: the radio address in RF)
     [switch]$NoPause
 )
 
@@ -27,13 +28,26 @@ $repo = Split-Path $PSScriptRoot -Parent
 $sshOpts = @("-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "LogLevel=ERROR")
 $remoteTool = ".deploy_tools/jetson_side.sh"
 
+# TrafficGenerator.exe runs this with TG_GUI=1: the output then also carries "##TG {json}" events, and
+# -Restart takes the sudo password from TG_SUDO (sudo -S, no terminal).
+$gui = $env:TG_GUI -eq "1"
+if ($gui) { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) }
+function Emit([string]$type, $data = @{}) {
+    if (-not $gui) { return }
+    $o = [ordered]@{ type = $type }
+    foreach ($k in $data.Keys) { $o[$k] = $data[$k] }
+    [Console]::Out.WriteLine("##TG " + (ConvertTo-Json $o -Compress -Depth 6))
+}
+function Say([string]$msg, [string]$color = "Gray") {
+    if ($gui) { Emit "log" @{ c = $color; t = $msg } } else { Write-Host $msg -ForegroundColor $color }
+}
 function Finish([int]$code) {
-    Write-Host ""
+    Say ""
+    Emit "end" @{ code = $code }
     if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null }
     exit $code
 }
-function Fail([string]$msg) { Write-Host $msg -ForegroundColor Red; Finish 1 }
-function Say([string]$msg, [string]$color = "Gray") { Write-Host $msg -ForegroundColor $color }
+function Fail([string]$msg) { Say $msg "Red"; Finish 1 }
 
 # Runs jetson_side.sh on the Jetson and returns its output lines.
 function Invoke-Jetson([string[]]$a) {
@@ -96,7 +110,7 @@ foreach ($t in $tools) {
     $t | Add-Member Md5 $md5
 }
 
-$host.UI.RawUI.WindowTitle = "Deploy to Jetson ($Target)"
+try { $host.UI.RawUI.WindowTitle = "Deploy to Jetson ($Target)" } catch { }
 Say ""
 Say "=== Deploy to the Jetson ===" "Cyan"
 $localText = "$version (commit $commit"
@@ -109,8 +123,14 @@ Say "  This folder: $localText)"
 $mgmt = "10.99.0.2"
 try { $mgmt = (Get-Content (Join-Path $repo "iperf_web\windows\network_profiles.json") -Raw | ConvertFrom-Json).management.jetson } catch { }
 $viaOpts = @()
+if ($Address) {
+    $viaOpts = @("-o", "HostName=$Address", "-o", "StrictHostKeyChecking=accept-new")
+    $sshOpts += $viaOpts
+}
 & ssh @sshOpts $Target "mkdir -p .deploy_tools" 2>$null
-if ($LASTEXITCODE -ne 0) {
+if ($LASTEXITCODE -ne 0 -and $Address) {
+    Fail "Cannot reach the Jetson over SSH at $Address."
+} elseif ($LASTEXITCODE -ne 0) {
     $viaOpts = @("-o", "HostName=$mgmt", "-o", "StrictHostKeyChecking=accept-new")
     & ssh @sshOpts @viaOpts $Target "mkdir -p .deploy_tools" 2>$null
     if ($LASTEXITCODE -ne 0) {
@@ -200,9 +220,33 @@ if ($tools.Name -contains "iperf_web" -and ($changed["iperf_web"] -or $Restart))
     $run = Invoke-Jetson @("running") | Where-Object { $_ -like "RUNNING *" } | Select-Object -First 1
     Say ""
     if ($Restart) {
-        Say "  Restarting iperf_web. Type the Jetson password for sudo if asked:" "Cyan"
-        & ssh -t -o ConnectTimeout=5 -o LogLevel=ERROR @viaOpts $Target "bash $remoteTool restart '$IperfWebDir'"
-        if ($LASTEXITCODE -ne 0) { Fail "  Restart failed (see above)." }
+        if ($gui -and $env:TG_SUDO) {
+            # No terminal: jetson_side.sh reads the password from stdin (sudo -S). Written raw with "\n":
+            # a PowerShell pipe would add "\r" to it.
+            Say "  Restarting iperf_web ..." "Cyan"
+            $psi = New-Object Diagnostics.ProcessStartInfo
+            $psi.FileName = "ssh"
+            $psi.Arguments = (@("-o", "ConnectTimeout=5", "-o", "LogLevel=ERROR") + $viaOpts + @($Target, "`"bash $remoteTool restart '$IperfWebDir'`"")) -join " "
+            $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+            $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+            $psi.StandardOutputEncoding = New-Object Text.UTF8Encoding($false)
+            $p = [Diagnostics.Process]::Start($psi)
+            $errTask = $p.StandardError.ReadToEndAsync()
+            $bytes = [Text.Encoding]::UTF8.GetBytes($env:TG_SUDO + "`n")
+            try { $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length); $p.StandardInput.Close() } catch { }
+            $badPw = $false
+            while ($null -ne ($line = $p.StandardOutput.ReadLine())) {
+                Say "    $line" $(if ($line -like "ERROR*") { "Red" } else { "Gray" })
+                if ($line -match "sudo password was not accepted") { $badPw = $true }
+            }
+            $p.WaitForExit()
+            if ($badPw -or "$($errTask.Result)" -match "incorrect password|try again|no password") { Emit "sudo_failed" @{} }
+            if ($p.ExitCode -ne 0) { Fail "  Restart failed (see above)." }
+        } else {
+            Say "  Restarting iperf_web. Type the Jetson password for sudo if asked:" "Cyan"
+            & ssh -t -o ConnectTimeout=5 -o LogLevel=ERROR @viaOpts $Target "bash $remoteTool restart '$IperfWebDir'"
+            if ($LASTEXITCODE -ne 0) { Fail "  Restart failed (see above)." }
+        }
     } elseif ($run -ne "RUNNING no") {
         Say "  iperf_web is running the OLD code until it is restarted. Either:" "Yellow"
         Say "    - run this again with -Restart  (asks for the Jetson sudo password), or" "Yellow"

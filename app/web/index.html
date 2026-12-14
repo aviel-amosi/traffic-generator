@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traffic Generator</title>
+<script>
+  // Theme and language before the first paint (saved by the buttons in the top bar).
+  (function () {
+    var d = document.documentElement, th = null, lg = null;
+    try { th = localStorage.getItem("tg.theme"); lg = localStorage.getItem("tg.lang"); } catch (e) { /* storage off */ }
+    d.setAttribute("data-theme", th === "light" ? "light" : "dark");
+    if (lg === "he") { d.lang = "he"; d.dir = "rtl"; }
+  })();
+</script>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <radialGradient id="halo"><stop offset="0" stop-color="#c9a45c" stop-opacity=".16"/><stop offset="1" stop-color="#c9a45c" stop-opacity="0"/></radialGradient>
+    <linearGradient id="goldfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9a45c" stop-opacity=".16"/><stop offset="1" stop-color="#c9a45c" stop-opacity=".02"/></linearGradient>
+    <linearGradient id="sparkfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9a45c" stop-opacity=".32"/><stop offset="1" stop-color="#c9a45c" stop-opacity="0"/></linearGradient>
+    <!-- small icons, 24x24, stroke -->
+    <symbol id="i-dash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="9" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="5.5" rx="1.6"/><rect x="13.5" y="11.5" width="7.5" height="9.5" rx="1.6"/><rect x="3" y="15" width="7.5" height="6" rx="1.6"/></symbol>
+    <symbol id="i-net" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="6" height="5" rx="1.2"/><rect x="15.5" y="4" width="6" height="5" rx="1.2"/><rect x="9" y="15" width="6" height="5" rx="1.2"/><path d="M5.5 9v2.5h13V9M12 11.5V15"/></symbol>
+    <symbol id="i-test" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 17a8.5 8.5 0 1 1 17 0"/><path d="M12 17l4.2-5.2"/><circle cx="12" cy="17" r="1.4"/><path d="M6 13.2l.9.5M8 9.4l.6.8M12 7.8v1M16 9.4l-.6.8"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></symbol>
+    <symbol id="i-hist" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3 4v4h4"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="M15.5 10.5l6-3.5v10l-6-3.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4.5v15l12-7.5z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5L20 16M20 20v-4h-4"/></symbol>
+    <symbol id="i-sheet" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 9v12"/></g></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></g></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3M16.5 6.5l2.5 2.5M14 9l2 2"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M6.5 9l3 3-3 3M12 15h5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-cable" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="9" width="5" height="6" rx="1"/><rect x="16" y="9" width="5" height="6" rx="1"/><path d="M8 12h8"/></symbol>
+    <symbol id="i-radio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1.6"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="i-fold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12h4l2.5-6 4 12 2.5-6h6"/></symbol>
+
+    <!-- illustrations, 120x100 -->
+    <symbol id="ill-pc" viewBox="0 0 120 100" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="6" y="14" width="74" height="50" rx="4" fill="url(#goldfill)"/>
+      <rect x="11" y="19" width="64" height="40" rx="2" stroke-opacity=".55"/>
+      <path d="M17 50l10-9 8 6 12-14 9 8 10-9" stroke-opacity=".7"/>
+      <path d="M36 64l-3 13h20l-3-13M26 78h34"/>
+      <rect x="88" y="12" width="26" height="66" rx="3" fill="url(#goldfill)"/>
+      <path d="M93 20h16M93 25h16" stroke-opacity=".6"/>
+      <circle cx="101" cy="66" r="3"/>
+      <path d="M94 36h14M94 40h14M94 44h14" stroke-opacity=".35"/>
+      <path d="M2 86h116" stroke-opacity=".35"/>
+    </symbol>
+    <symbol id="ill-jetson" viewBox="0 0 120 100" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M92 26V6M104 26V10" />
+      <circle cx="92" cy="5" r="2.2" fill="currentColor"/><circle cx="104" cy="9" r="2.2" fill="currentColor"/>
+      <rect x="6" y="26" width="108" height="56" rx="4" fill="url(#goldfill)"/>
+      <circle cx="12" cy="32" r="2"/><circle cx="108" cy="32" r="2"/><circle cx="12" cy="76" r="2"/><circle cx="108" cy="76" r="2"/>
+      <rect x="34" y="33" width="50" height="40" rx="3"/>
+      <path d="M40 37v32M46 37v32M52 37v32M58 37v32M64 37v32M70 37v32M76 37v32" stroke-opacity=".55"/>
+      <rect x="2" y="40" width="10" height="8" rx="1"/><rect x="2" y="54" width="10" height="12" rx="1"/>
+      <rect x="92" y="62" width="16" height="14" rx="1.5"/>
+      <path d="M92 40h16M92 45h16M92 50h12" stroke-opacity=".4"/>
+      <path d="M2 90h116" stroke-opacity=".35"/>
+    </symbol>
+    <symbol id="ill-modem" viewBox="0 0 120 100" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M40 46V12M80 46V18"/>
+      <circle cx="40" cy="10" r="2.4" fill="currentColor"/><circle cx="80" cy="16" r="2.4" fill="currentColor"/>
+      <rect x="16" y="46" width="88" height="34" rx="6" fill="url(#goldfill)"/>
+      <circle cx="30" cy="63" r="2.2" fill="currentColor"/><circle cx="40" cy="63" r="2.2" fill="currentColor" fill-opacity=".5"/><circle cx="50" cy="63" r="2.2" fill="currentColor" fill-opacity=".25"/>
+      <path d="M66 58h28M66 63h28M66 68h20" stroke-opacity=".45"/>
+      <path d="M26 80l-4 8M94 80l4 8"/>
+      <path d="M2 90h116" stroke-opacity=".35"/>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="app" id="app">
+  <aside class="rail">
+    <div class="brand">
+      <img src="icon.png" alt="">
+      <div class="brandtext"><div class="name">TRAFFIC<br>GENERATOR</div><div class="ver" id="ver">v-</div></div>
+    </div>
+    <nav class="nav" id="nav">
+      <button data-page="dashboard" class="active" title="Dashboard"><svg><use href="#i-dash"/></svg><span class="lbl">Dashboard</span></button>
+      <button data-page="network" title="Network"><svg><use href="#i-net"/></svg><span class="lbl">Network</span></button>
+      <button data-page="test" title="Test"><svg><use href="#i-test"/></svg><span class="lbl">Test</span></button>
+      <button data-page="jetson" title="Jetson"><svg><use href="#i-chip"/></svg><span class="lbl">Jetson</span></button>
+      <button data-page="history" title="History"><svg><use href="#i-hist"/></svg><span class="lbl">History</span></button>
+      <button data-page="video" title="Video"><svg><use href="#i-video"/></svg><span class="lbl">Video</span></button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="mini">
+      <div class="row" id="miniIperf"></div>
+      <div class="row" id="miniSudo"></div>
+      <div class="row" id="miniConn"></div>
+    </div>
+    <button class="foldbtn" id="foldBtn" title="Fold the menu"><svg><use href="#i-fold"/></svg><span class="lbl">Fold the menu</span></button>
+  </aside>
+
+  <main class="main" id="main">
+    <header class="topbar">
+      <div class="titles"><h1 id="pageTitle">Dashboard</h1><div class="sub" id="pageSub">PC and Jetson at a glance</div></div>
+      <div class="chips" id="topChips"></div>
+      <div class="tools">
+        <button class="tbtn" id="themeBtn" title="Light / dark"><svg><use href="#i-sun"/></svg></button>
+        <button class="tbtn lang" id="langBtn" title="עברית / English">עב</button>
+      </div>
+    </header>
+    <div class="content">
+
+      <!-- ============================================================ dashboard -->
+      <section class="page active" id="page-dashboard">
+        <div class="card hero">
+          <div class="head">
+            <div class="title" id="heroTitle"></div>
+            <div class="chips" id="heroChips"></div>
+          </div>
+          <svg class="topo" id="topo" viewBox="0 0 1100 300" preserveAspectRatio="xMidYMid meet"></svg>
+          <div class="live" id="live">
+            <div class="tile spark">
+              <div class="th"><svg><use href="#i-pulse"/></svg><span>Traffic now</span><span class="faint ltr" id="liveAdapter"></span>
+                <span class="rates"><span class="rx"><i></i>↓ <b id="liveRx">-</b> Mb/s</span><span class="tx"><i></i>↑ <b id="liveTx">-</b> Mb/s</span></span></div>
+              <svg class="sparksvg" id="spark" viewBox="0 0 600 76" preserveAspectRatio="none"></svg>
+              <div class="sparkfoot faint"><span>60 s</span><span id="sparkMax"></span></div>
+            </div>
+            <div class="tile">
+              <div class="th"><svg><use href="#i-radio"/></svg><span>Latency</span></div>
+              <div class="lat" id="liveLat"></div>
+            </div>
+            <div class="tile">
+              <div class="th"><svg><use href="#i-cable"/></svg><span>Adapter</span></div>
+              <div class="adp" id="liveAdp"></div>
+            </div>
+          </div>
+          <div class="legend">
+            <span><i style="color:var(--ok);border-top-style:dotted"></i>answers</span>
+            <span><i style="color:var(--warn)"></i>no answer to ping (a modem may ignore it)</span>
+            <span><i style="color:var(--bad)"></i>no answer</span>
+            <span><i style="color:var(--unk)"></i>not checked</span>
+          </div>
+        </div>
+
+        <div class="grid g2" style="margin-top:18px">
+          <div class="card action">
+            <div class="row"><div class="ico"><svg><use href="#i-net"/></svg></div>
+              <div><h3>Setup network</h3><div class="muted" style="font-size:12.5px">Connect, exchange, decide, apply, verify</div></div>
+              <div class="seg push" id="dashSeg"><button data-p="lan">LAN</button><button data-p="rf">RF</button></div>
+            </div>
+            <p id="dashSetupText"></p>
+            <div class="foot">
+              <button class="btn gold big" id="dashRun"><svg><use href="#i-play"/></svg>Setup network</button>
+              <button class="btn outline" id="dashPreview"><svg><use href="#i-eye"/></svg>Preview</button>
+              <span class="faint" id="dashSetupState" style="font-size:12.5px"></span>
+            </div>
+          </div>
+          <div class="card action">
+            <div class="row"><div class="ico"><svg><use href="#i-test"/></svg></div>
+              <div><h3>Start server</h3><div class="muted" style="font-size:12.5px">iperf_web on the Jetson, iperf3 server on this PC</div></div>
+            </div>
+            <p>Starts iperf_web on the Jetson if needed, sets the page's Server IP for the profile, opens the page on the Jetson's screen, and starts the iperf3 server here.</p>
+            <div class="foot">
+              <button class="btn gold big" id="dashStart"><svg><use href="#i-play"/></svg>Start server</button>
+              <button class="btn outline" id="dashOpenTest"><svg><use href="#i-test"/></svg>Open test</button>
+              <span class="faint" id="dashStartState" style="font-size:12.5px"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid g4" style="margin-top:18px" id="kpis"></div>
+      </section>
+
+      <!-- ============================================================ network -->
+      <section class="page" id="page-network">
+        <div class="net">
+          <div id="profileCards"></div>
+          <div class="card">
+            <div class="runhead">
+              <div class="t" id="runTitle">Network setup</div>
+              <span id="runChip"></span>
+              <div class="right">
+                <button class="btn outline" id="netPreview"><svg><use href="#i-eye"/></svg>Preview changes</button>
+                <button class="btn gold" id="netRun"><svg><use href="#i-play"/></svg>Run setup</button>
+                <button class="btn danger" id="netCancel" style="display:none"><svg><use href="#i-stop"/></svg>Cancel</button>
+              </div>
+            </div>
+            <div class="stepper" id="stepper"></div>
+            <div class="panels" id="runPanels"></div>
+            <details class="log" id="netLogBox" style="margin-top:14px"><summary>Full output</summary><div class="console" id="netLog"></div></details>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ test -->
+      <section class="page" id="page-test">
+        <div class="testbar">
+          <div class="startchip" id="startChipWrap">
+            <button class="chip startc" id="startChip"></button>
+            <div class="seqpop" id="seqPop"><div class="seq" id="seq"></div></div>
+          </div>
+          <div class="row push">
+            <button class="btn gold sm" id="testStart"><svg><use href="#i-play"/></svg>Start server</button>
+            <button class="btn sm" id="testRestart" title="Restart the iperf3 server on this PC"><svg><use href="#i-refresh"/></svg>Restart iperf3</button>
+            <button class="btn danger sm" id="testStop"><svg><use href="#i-stop"/></svg>Stop iperf3</button>
+            <span class="vsep"></span>
+            <button class="btn ghost" id="testReload" title="Reload the page"><svg><use href="#i-refresh"/></svg>Reload</button>
+            <button class="btn ghost" id="testExternal" title="Open in the browser"><svg><use href="#i-ext"/></svg>Browser</button>
+            <button class="btn ghost" id="testToggleLog" title="Show / hide the iperf3 server output"><svg><use href="#i-term"/></svg>Server log</button>
+          </div>
+        </div>
+        <div class="testwrap" id="testwrap">
+          <div class="frame"><iframe id="testFrame" title="iperf_web"></iframe>
+            <div class="over" id="testOver"><div class="empty"><svg viewBox="0 0 120 100"><use href="#ill-jetson"/></svg>
+              <div class="t">The test page is not open yet</div><div>Start the server: the Jetson's iperf_web page opens here.</div></div></div>
+          </div>
+          <div class="card srvlog"><h2>iperf3 server<span class="right" id="srvState">stopped</span>
+            <button class="btn ghost x" id="srvClose" title="Close"><svg width="16" height="16"><use href="#i-x"/></svg></button></h2>
+            <div class="console" id="srvLog"></div></div>
+        </div>
+      </section>
+
+      <!-- ============================================================ jetson -->
+      <section class="page" id="page-jetson">
+        <div class="grid" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)">
+          <div class="card">
+            <h2><svg width="16" height="16"><use href="#i-upload"/></svg>Deploy<span class="right ltr">deploy\deploy_jetson.bat</span></h2>
+            <p class="muted" style="margin-top:0">Copies the Jetson parts (iperf_web, video_stream) to the Jetson, backs up the old version and checks every file.</p>
+            <div class="row wrap" style="margin-bottom:14px">
+              <div class="seg" id="toolSeg"><button data-t="all" class="on">ALL</button><button data-t="iperf_web">IPERF_WEB</button><button data-t="video_stream">VIDEO</button></div>
+            </div>
+            <div class="row wrap">
+              <button class="btn outline" data-deploy="status"><svg><use href="#i-eye"/></svg>Status</button>
+              <button class="btn gold" data-deploy="deploy"><svg><use href="#i-upload"/></svg>Deploy</button>
+              <button class="btn" data-deploy="force">Force</button>
+              <button class="btn" data-deploy="rollback"><svg><use href="#i-hist"/></svg>Rollback</button>
+              <button class="btn" data-deploy="restart"><svg><use href="#i-refresh"/></svg>Restart iperf_web</button>
+            </div>
+            <div class="console" id="deployLog" style="margin-top:16px;height:360px"><span class="faint i18n">The output of Status, Deploy, Rollback and Restart appears here.</span></div>
+          </div>
+          <div class="grid" style="align-content:start">
+            <div class="card">
+              <h2><svg width="16" height="16"><use href="#i-key"/></svg>Sudo password</h2>
+              <p class="muted" style="margin-top:0">Needed to change the Jetson's network and to restart iperf_web. Kept in memory only while the app is open, never saved.</p>
+              <div class="row"><div class="field" style="flex:1"><input type="password" id="sudoInput" placeholder="Jetson password" autocomplete="off"></div>
+                <button class="btn gold" id="sudoSave">Keep</button><button class="btn ghost" id="sudoForget">Forget</button></div>
+              <div class="faint" id="sudoState" style="margin-top:8px;font-size:12.5px"></div>
+            </div>
+            <div class="card">
+              <h2><svg width="16" height="16"><use href="#i-term"/></svg>SSH<span class="right">one time per PC</span></h2>
+              <p class="muted" style="margin-top:0">Creates the key and the "jetson" alias, so no password is needed afterwards. It opens its own window: type the Jetson's login password there once. It also installs ffmpeg and copies the video scripts.</p>
+              <button class="btn outline" id="sshSetup"><svg><use href="#i-term"/></svg>Setup SSH</button>
+            </div>
+            <div class="card">
+              <h2><svg width="16" height="16"><use href="#i-folder"/></svg>Folders</h2>
+              <div class="row wrap"><button class="btn sm" data-folder="root">Project folder</button><button class="btn sm" data-folder="logs">Setup logs</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================================================ history -->
+      <section class="page" id="page-history">
+        <div class="hist">
+          <div class="card" style="display:flex;flex-direction:column;min-height:0">
+            <h2>Runs<span class="right"><button class="btn outline" id="histXlsx" title="Everything in one Excel file: network setups, iperf tests, video sessions"><svg width="14" height="14"><use href="#i-sheet"/></svg>Excel</button><button class="btn ghost" id="histRefresh" title="Refresh"><svg width="14" height="14"><use href="#i-refresh"/></svg></button></span></h2>
+            <div class="seg histseg" id="histFilter"><button data-f="all" class="on">All</button><button data-f="setup">Network</button><button data-f="iperf">iperf</button><button data-f="video">Video</button></div>
+            <div class="list" id="histList"></div>
+          </div>
+          <div class="card viewer"><h2><span id="histTitle" class="ltr">Log</span><span class="right"><button class="btn outline" id="histTxt" disabled><svg width="14" height="14"><use href="#i-down"/></svg>Export run (.txt)</button></span></h2><div class="console" id="histLog"><span class="faint i18n">Choose a run.</span></div></div>
+        </div>
+      </section>
+
+      <!-- ============================================================ video -->
+      <section class="page" id="page-video">
+        <div class="card vsetup">
+          <h2><svg width="16" height="16"><use href="#i-video"/></svg>Source and parameters<span class="right">Jetson → PC</span></h2>
+          <div class="vfile">
+            <div class="field grow"><label for="vFile">Video file</label><select id="vFile"></select></div>
+            <button class="btn ghost" id="vRefresh" title="Read the folder again"><svg><use href="#i-refresh"/></svg></button>
+            <button class="btn ghost" id="vFolder" title="Open the videos folder"><svg><use href="#i-folder"/></svg></button>
+            <div class="vinfo" id="vInfo"></div>
+          </div>
+          <div class="vparams">
+            <div class="field"><label>Mode</label>
+              <div class="seg" id="vMode"><button data-v="copy" title="The file's own video, untouched">As is</button><button data-v="encode" title="The Jetson decodes the file and encodes it again with these values">Re-encode</button></div></div>
+            <div class="field enc"><label for="vCodec">Codec</label>
+              <select id="vCodec"><option value="h264">H.264</option><option value="h265">H.265</option></select></div>
+            <div class="field enc"><label for="vBitrate">Bitrate</label>
+              <input id="vBitrate" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="2M"><div class="hint">500k, 2M, 4.5M</div></div>
+            <div class="field enc"><label for="vSize">Picture size</label><select id="vSize"></select></div>
+          </div>
+          <details class="vadv" id="vAdv"><summary>Advanced</summary>
+            <div class="vparams">
+              <div class="field enc"><label for="vRate">Frames per second</label><select id="vRate"></select></div>
+              <div class="field enc"><label for="vGop">Keyframe every (s)</label><input id="vGop" inputmode="decimal" autocomplete="off"></div>
+              <div class="field"><label for="vDscp">DSCP</label><input id="vDscp" inputmode="decimal" autocomplete="off" placeholder="none"><div class="hint">0–63, empty: not marked</div></div>
+              <div class="field"><label for="vPkt">Packet size</label><select id="vPkt"></select><div class="hint">Smaller packets pass a link with a small MTU unsplit</div></div>
+              <div class="field"><label for="vPace">Pacing</label><select id="vPace"></select><div class="hint">At most this many times the video rate, evenly, instead of one burst per frame, which a narrow radio drops</div></div>
+              <div class="field"><label for="vPort">UDP port</label><input id="vPort" inputmode="decimal" autocomplete="off"></div>
+              <div class="field"><label for="vJitter">Jitter buffer (ms)</label><input id="vJitter" inputmode="decimal" autocomplete="off"><div class="hint">Waits this long for packets out of order</div></div>
+              <div class="field"><label>Repeat</label>
+                <div class="seg" id="vOnce"><button data-v="loop">Loop</button><button data-v="once">Once</button></div></div>
+            </div>
+          </details>
+          <div class="vfoot">
+            <button class="btn gold big" id="vSend"><svg><use href="#i-play"/></svg>Send</button>
+            <button class="btn danger big" id="vStop" style="display:none"><svg><use href="#i-stop"/></svg>Stop</button>
+            <button class="btn outline" id="vCheckBtn" title="The Jetson sends numbered packets with known contents, and each one is compared here byte by byte"><svg><use href="#i-check"/></svg>Check the link</button>
+            <div class="seq" id="vSeq"></div>
+            <span class="push" id="vChip"></span>
+          </div>
+          <div class="vmsg" id="vMsg"></div>
+        </div>
+
+        <div class="card vcheck" id="vCheck" style="display:none">
+          <h2><svg width="16" height="16"><use href="#i-check"/></svg>Link check<span class="right" id="vCheckHead"></span></h2>
+          <div class="vcheckrun" id="vCheckRun"></div>
+          <div id="vCheckTable"></div>
+          <ul class="vverdict" id="vCheckVerdict"></ul>
+        </div>
+
+        <div class="vpanes">
+          <div class="card vpane">
+            <div class="vh"><b>Original</b><span class="faint" id="vOrigNote">The file, played on this PC</span><span class="push pos" id="vPosA"></span></div>
+            <div class="vbox"><video id="vOrig" muted loop playsinline preload="auto"></video><div class="vempty" id="vOrigEmpty"></div></div>
+          </div>
+          <div class="card vpane">
+            <div class="vh"><b>Received</b><span class="faint">As it arrived from the Jetson</span><span class="push" id="vBadge"></span></div>
+            <div class="vbox"><img id="vRecv" alt=""><div class="vempty" id="vRecvEmpty"></div></div>
+          </div>
+        </div>
+
+        <div class="vtiles" id="vTiles"></div>
+
+        <div class="vcharts">
+          <div class="tile"><div class="th"><svg><use href="#i-pulse"/></svg>Bitrate<span class="rates"><span class="rx"><i></i>PC in</span><span class="tx"><i></i>Jetson out</span></span></div>
+            <svg class="sparksvg" id="vcRate" viewBox="0 0 600 76" preserveAspectRatio="none"></svg><div class="sparkfoot faint"><span>120 s</span><span id="vcRateMax"></span></div></div>
+          <div class="tile"><div class="th"><svg><use href="#i-pulse"/></svg>Packets<span class="rates"><span class="bad"><i></i>Lost</span><span class="warn"><i></i>Damaged</span><span class="tx"><i></i>Out of order</span></span></div>
+            <svg class="sparksvg" id="vcLoss" viewBox="0 0 600 76" preserveAspectRatio="none"></svg><div class="sparkfoot faint"><span>120 s</span><span id="vcLossMax"></span></div></div>
+          <div class="tile"><div class="th"><svg><use href="#i-pulse"/></svg>End-to-end delay<span class="rates"><span class="rx"><i></i>Average</span><span class="tx"><i></i>Max</span></span></div>
+            <svg class="sparksvg" id="vcDelay" viewBox="0 0 600 76" preserveAspectRatio="none"></svg><div class="sparkfoot faint"><span>120 s</span><span id="vcDelayMax"></span></div></div>
+          <div class="tile"><div class="th"><svg><use href="#i-pulse"/></svg>Jitter<span class="rates"><span class="rx"><i></i>Jitter</span></span></div>
+            <svg class="sparksvg" id="vcJitter" viewBox="0 0 600 76" preserveAspectRatio="none"></svg><div class="sparkfoot faint"><span>120 s</span><span id="vcJitterMax"></span></div></div>
+        </div>
+
+        <details class="log" id="vLogBox" style="margin-top:18px"><summary>Sender output</summary><div class="console" id="vLog"></div></details>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="modal-back" id="modalBack"><div class="card modal" id="modal"></div></div>
+<div class="toasts" id="toasts"></div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

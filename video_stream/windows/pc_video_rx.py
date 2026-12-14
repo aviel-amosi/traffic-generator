@@ -26,7 +26,7 @@ for d in (os.path.join(HERE, "..", "jetson"), HERE):
     if os.path.isfile(os.path.join(d, "video_rx.py")):
         sys.path.insert(0, d)
         break
-from video_rx import RtpSeqStats, fmt_delta, green, red, yellow  # noqa: E402
+from video_rx import CsvLog, RtpSeqStats, fmt_delta, green, red, yellow  # noqa: E402
 
 os.system("")       # turn on ANSI colours in the Windows console
 
@@ -109,6 +109,7 @@ def main():
     ap.add_argument("--jitter", type=int, default=200,
                     help="a reordered packet later than this (ms) is reported as late (200)")
     ap.add_argument("--seconds", type=float, default=0, help="stop by itself after N seconds (0 = Ctrl+C)")
+    ap.add_argument("--csv", default=None, help="also write the per-second values and the summary to this CSV file")
     args = ap.parse_args()
 
     rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -130,6 +131,7 @@ def main():
             print(red("Cannot start ffplay (%s): %s. Counting continues without video." % (args.ffplay, e)))
     rtp = RtpSeqStats(jitter_ms=args.jitter)
     ts = TsFrames()
+    csv = CsvLog(args.csv, "pc_rx", ["time", "in_mbps", "pkt_s", "lost", "reorder", "fps", "keyframes", "video"])
 
     print("Listening for RTP on UDP %d, video window %s" % (args.port, "off" if player is None else "on"))
     print("Start the sender now (jetson_sender.bat). Ctrl+C to stop.\n")
@@ -192,6 +194,9 @@ def main():
                 fmt_delta(rtp.lost - lost_prev, rtp.lost, 14),
                 fmt_delta(rtp.reordered - reord_prev, rtp.reordered, 16, yellow),
                 fps, ts.keys - keys_prev, video), flush=True)
+            csv.row(time.strftime("%H:%M:%S"), sec_bytes * 8 / 1e6, sec_pkts, rtp.lost - lost_prev,
+                    rtp.reordered - reord_prev, fps, ts.keys - keys_prev,
+                    "off" if player is None else ("on" if player.alive() else "closed"))
             if player is not None and player.error:
                 print(yellow("ffplay: " + player.error))
                 player.error = None
@@ -212,6 +217,22 @@ def main():
     total_bytes += sec_bytes
     dur = time.time() - t_start
     print("\n=== Summary (%.0f s) ===" % dur)
+    expected = rtp.received + rtp.lost
+    csv.summary("duration_s", round(dur))
+    csv.summary("packets", rtp.received)
+    csv.summary("mb", total_bytes / 1e6)
+    csv.summary("avg_mbps", total_bytes * 8 / 1e6 / max(time.time() - t_first, 1) if t_first else 0.0)
+    csv.summary("lost", rtp.lost)
+    csv.summary("lost_pct", 100.0 * rtp.lost / expected if expected else 0.0)
+    csv.summary("reordered", rtp.reordered)
+    csv.summary("max_delay_ms", rtp.max_delay * 1000)
+    csv.summary("late", rtp.late)
+    csv.summary("duplicates", rtp.duplicates)
+    csv.summary("restarts", rtp.restarts)
+    csv.summary("frames", ts.frames)
+    csv.summary("keyframes", ts.keys)
+    csv.summary("avg_fps", fps_sum / fps_n if fps_n else None)
+    csv.close()
     if not rtp.received:
         print(red("Nothing arrived on UDP %d." % args.port))
         print("Is jetson_sender.bat running? Is the firewall rule there (pc_receiver.bat checks it)?")

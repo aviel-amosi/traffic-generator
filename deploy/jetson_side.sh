@@ -129,7 +129,8 @@ restart)
         sudo systemctl restart iperf-web && echo "RESTARTED as the iperf-web service"
         exit $?
     fi
-    sudo -v || { echo "ERROR sudo password was not accepted"; exit 1; }
+    # No terminal (TrafficGenerator.exe): the password comes on stdin.
+    if [ -t 0 ]; then sudo -v; else sudo -S -p '' -v; fi || { echo "ERROR sudo password was not accepted"; exit 1; }
     sudo -n pkill -f "$PATTERN"
     for i in 1 2 3 4 5; do pgrep -f "$PATTERN" >/dev/null || break; sleep 1; done
     cd "$d" || exit 1

@@ -33,7 +33,10 @@ Write-Host " Next: run stream_video.bat.  To stop: Ctrl+C (prints a summary)."
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
 
-ssh -t -o ConnectTimeout=5 -o LogLevel=ERROR $target "python3 ~/video_stream/video_rx.py --codec $Codec --sink $Sink"
+# Also written to ~/video_stream/logs/jetson_rx_<time>.csv for the app's History - only when the
+# Jetson's video_rx.py knows --csv (an older one, not deployed yet, would refuse it).
+$csvPart = "A=; B=; if grep -q -- --csv ~/video_stream/video_rx.py; then A=--csv; B=~/video_stream/logs/jetson_rx_" + (Get-Date -Format "yyyy-MM-dd_HHmmss") + ".csv; ls -1 ~/video_stream/logs/jetson_rx_*.csv 2>/dev/null | sort -r | tail -n +100 | xargs -r rm -f; fi; "
+ssh -t -o ConnectTimeout=5 -o LogLevel=ERROR $target ($csvPart + "python3 ~/video_stream/video_rx.py --codec $Codec --sink $Sink `$A `$B")
 if ($LASTEXITCODE -eq 255) {
     Write-Host ""
     Write-Host "Could not connect to the Jetson. Check the cable (ping $JetsonIP) and run setup_ssh.bat once." -ForegroundColor Red

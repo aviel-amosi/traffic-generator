@@ -163,7 +163,10 @@ Write-Host " The video appears in the pc_receiver.bat window.  To stop: Ctrl+C."
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host ""
 
-ssh -t @sshOpts $target ("python3 ~/$remoteDir/video_tx.py " + ($txArgs -join " "))
+# Also written to ~/$remoteDir/logs/jetson_tx_<time>.csv for the app's History - only when the
+# Jetson's video_tx.py knows --csv (an older one, not deployed yet, would refuse it).
+$csvPart = "A=; B=; if grep -q -- --csv ~/$remoteDir/video_tx.py; then A=--csv; B=~/$remoteDir/logs/jetson_tx_" + (Get-Date -Format "yyyy-MM-dd_HHmmss") + ".csv; ls -1 ~/$remoteDir/logs/jetson_tx_*.csv 2>/dev/null | sort -r | tail -n +100 | xargs -r rm -f; fi; "
+ssh -t @sshOpts $target ($csvPart + "python3 ~/$remoteDir/video_tx.py " + ($txArgs -join " ") + " `$A `$B")
 if ($LASTEXITCODE -eq 255) {
     Write-Host ""
     Write-Host "Could not connect to the Jetson. Check the cable (ping $JetsonIP) and run setup_ssh.bat once." -ForegroundColor Red

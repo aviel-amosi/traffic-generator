@@ -1021,7 +1021,16 @@ PAGE = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>iperf3 Traffic Generator</title>
 <script>
-try { const t = localStorage.getItem("iperf_web.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+(function () {
+  var root = document.documentElement, q = location.search;
+  // Inside the Traffic Generator app: ?theme=app or ?theme=app-light, and ?lang=he. The Jetson's own screen has neither.
+  var m = /[?&]theme=(app-light|app)(&|$)/.exec(q);
+  if (m) { root.dataset.theme = m[1]; root.dataset.app = "1"; }
+  else {
+    try { var t = localStorage.getItem("iperf_web.theme"); if (t === "light" || t === "dark") root.dataset.theme = t; } catch (e) {}
+  }
+  if (/[?&]lang=he(&|$)/.test(q)) { root.lang = "he"; root.dir = "rtl"; }
+})();
 </script>
 <style>
 :root{
@@ -1172,6 +1181,66 @@ canvas{position:absolute;top:0;left:0;width:100%;height:100%}
   .canvas-wrap,.charts.multi .canvas-wrap{height:240px}
   #colsctl,#colslbl{display:none}
 }
+/* ---- inside the Traffic Generator app (?theme=app / app-light): its colors, compact, charts fill the height, touch sizes */
+:root[data-theme="app"]{
+  --bg:#121316; --panel:#1a1b1f; --ink:#ece6da; --muted:#a39d90; --line:rgba(201,164,92,.16); --field:#15161a;
+  --accent:#c9a45c; --accent-ink:#121316; --accent-soft:rgba(201,164,92,.18);
+  --good:#6cc79a; --good-soft:rgba(108,199,154,.14); --bad:#e2675f; --bad-soft:rgba(226,103,95,.14); --warn:#e3b341; --warn-soft:rgba(227,179,65,.14);
+  --chart-bw:#c9a45c; --chart-fill:rgba(201,164,92,.13); --chart-loss:#e2675f; --grid:rgba(255,255,255,.06); --axis:#8a8478;
+  --chart-jitter:#b49bff; --chart-lost:#e8915c; --chart-retr:#6fb6d8;
+  --log-bg:#0e0f12; --log-ink:#d8d2c4; --log-info:#8fb7e8; --log-sum:#6cc79a; --log-warn:#e3b341; --log-err:#e2675f;
+  color-scheme:dark;
+}
+:root[data-theme="app-light"]{
+  --bg:#f4f1ea; --panel:#ffffff; --ink:#24211c; --muted:#7a7266; --line:rgba(150,115,50,.22); --field:#f8f6f1;
+  --accent:#a8823c; --accent-ink:#ffffff; --accent-soft:rgba(168,130,60,.16);
+  --good:#2f9466; --good-soft:rgba(47,148,102,.12); --bad:#c4473f; --bad-soft:rgba(196,71,63,.10); --warn:#9a6a00; --warn-soft:rgba(154,106,0,.10);
+  --chart-bw:#a8823c; --chart-fill:rgba(168,130,60,.12); --chart-loss:#c4473f; --grid:rgba(0,0,0,.07); --axis:#8a8276;
+  --chart-jitter:#6d4fc4; --chart-lost:#c2611f; --chart-retr:#2f78a8;
+  --log-bg:#faf8f3; --log-ink:#3a352c; --log-info:#2f6db3; --log-sum:#2f9466; --log-warn:#9a6a00; --log-err:#c4473f;
+  color-scheme:light;
+}
+.app-only{display:none}
+[data-app] .app-only{display:inline-flex}
+[data-app] body{display:flex;flex-direction:column;height:100vh;overflow:hidden;font-size:13px;touch-action:manipulation}
+[data-app] header{padding:6px 12px;gap:10px}
+[data-app] header h1,[data-app] .ver,[data-app] #theme{display:none}
+[data-app] .layout{flex:1;min-height:0;max-width:none;width:100%;grid-template-columns:280px minmax(0,1fr);gap:10px;padding:10px}
+[data-app] aside.card{overflow:auto;max-height:100%;padding:12px;-webkit-overflow-scrolling:touch}
+[data-app] main{min-height:0;overflow:auto;gap:10px}
+[data-app] .card{border-radius:12px}
+[data-app] .sec{font-family:Bahnschrift,"Segoe UI",sans-serif;letter-spacing:.12em;color:var(--accent);margin:14px 0 6px}
+[data-app] .sec:first-child{margin-top:0}
+[data-app] input[type=text],[data-app] select{min-height:44px;padding:8px 10px}
+[data-app] .seg label{min-height:44px;justify-content:center}
+[data-app] .seg.mini label{min-height:36px}
+[data-app] button{min-height:44px;padding:8px 14px}
+[data-app] .chart-head select,[data-app] .chartbar select{min-height:40px}
+[data-app] .chart-head .del{min-height:40px;min-width:40px}
+[data-app] .checks label{min-height:40px;align-items:center}
+[data-app] .checks input{width:20px;height:20px;margin-top:0;flex:none}
+[data-app] .cmd code{font-family:"Cascadia Mono",Consolas,monospace}
+[data-app] button.primary{background:var(--accent);color:var(--accent-ink)}
+[data-app] button.danger{background:transparent;color:var(--bad);border-color:var(--bad)}
+[data-app] button.big{padding:12px 0;font-size:15px;letter-spacing:.04em}
+[data-app] .adv{display:none}
+[data-app].showadv .adv{display:flex}
+[data-app].showadv .grid2 .adv{display:flex}
+[data-app] .about{display:none}
+[data-app] .stats{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+[data-app] .stat{padding:7px 10px}
+[data-app] .stat .v{font-family:Bahnschrift,"Segoe UI",sans-serif;font-size:16px;font-weight:600}
+[data-app] .charts{flex:1 1 0;min-height:300px;grid-auto-rows:minmax(200px,1fr)}
+[data-app] .chart{display:flex;flex-direction:column}
+[data-app] .charts .canvas-wrap{flex:1;height:auto;min-height:160px}
+[data-app] .logcard.folded #log{display:none}
+[data-app] #log{height:220px}
+@media (max-width:1050px){[data-app] .stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (max-width:700px){[data-app] .layout{grid-template-columns:minmax(0,1fr)}}
+/* Hebrew (?lang=he): right to left, but commands, addresses and the log stay left to right */
+[dir="rtl"] input[type=text],[dir="rtl"] .cmd code,[dir="rtl"] #log,[dir="rtl"] .stat .v,[dir="rtl"] #hostinfo{direction:ltr;text-align:left}
+[dir="rtl"] .logbar b{margin-right:0;margin-left:auto}
+[lang="he"] .final::before{content:"סופי  "}
 </style>
 </head>
 <body>
@@ -1199,7 +1268,7 @@ canvas{position:absolute;top:0;left:0;width:100%;height:100%}
 
   <div class="sec">Connection</div>
   <div class="grid2">
-    <label class="fld c-only"><span>Server IP</span><input type="text" id="f_host" spellcheck="false"></label>
+    <label class="fld c-only"><span>Server IP</span><input type="text" id="f_host" spellcheck="false" inputmode="decimal"></label>
     <label class="fld"><span>Port</span><input type="text" id="f_port" inputmode="numeric"></label>
   </div>
 
@@ -1211,17 +1280,18 @@ canvas{position:absolute;top:0;left:0;width:100%;height:100%}
   <div class="grid2" style="margin-top:10px">
     <label class="fld c-only"><span>Bandwidth (-b)</span><input type="text" id="f_bw" placeholder="e.g. 14M, 0 = max"></label>
     <label class="fld c-only"><span>Duration s (0 = endless)</span><input type="text" id="f_time" inputmode="numeric"></label>
-    <label class="fld c-only"><span>Packet length (-l)</span><input type="text" id="f_length" placeholder="e.g. 1300"></label>
-    <label class="fld c-only"><span>Parallel streams (-P)</span><input type="text" id="f_parallel" inputmode="numeric"></label>
-    <label class="fld c-only tcp-only"><span>TCP MSS (-M)</span><input type="text" id="f_mss" placeholder="e.g. 1300"></label>
-    <label class="fld c-only tcp-only"><span>TCP window (-w)</span><input type="text" id="f_window" placeholder="e.g. 256K"></label>
-    <label class="fld c-only"><span>DSCP (-S)</span><select id="f_dscp"></select></label>
-    <label class="fld"><span>Report every (s)</span><input type="text" id="f_interval" inputmode="decimal"></label>
+    <label class="fld c-only adv"><span>Packet length (-l)</span><input type="text" id="f_length" placeholder="e.g. 1300"></label>
+    <label class="fld c-only adv"><span>Parallel streams (-P)</span><input type="text" id="f_parallel" inputmode="numeric"></label>
+    <label class="fld c-only tcp-only adv"><span>TCP MSS (-M)</span><input type="text" id="f_mss" placeholder="e.g. 1300"></label>
+    <label class="fld c-only tcp-only adv"><span>TCP window (-w)</span><input type="text" id="f_window" placeholder="e.g. 256K"></label>
+    <label class="fld c-only adv"><span>DSCP (-S)</span><select id="f_dscp"></select></label>
+    <label class="fld adv"><span>Report every (s)</span><input type="text" id="f_interval" inputmode="decimal"></label>
   </div>
+  <button type="button" class="app-only" id="advtoggle" style="margin-top:10px;width:100%;justify-content:center">More options</button>
   <div class="checks" style="margin-top:12px">
     <label class="c-only"><input type="checkbox" id="f_reverse"><span>Reverse (-R)<br><small>the server sends, the Jetson receives</small></span></label>
-    <label class="c-only"><input type="checkbox" id="f_server_output"><span>Show server's results at the end<br><small>--get-server-output (UDP loss is measured by the receiver)</small></span></label>
-    <label class="s-only"><input type="checkbox" id="f_one_off"><span>Handle one test, then stop (-1)</span></label>
+    <label class="c-only adv"><input type="checkbox" id="f_server_output"><span>Show server's results at the end<br><small>--get-server-output (UDP loss is measured by the receiver)</small></span></label>
+    <label class="s-only adv"><input type="checkbox" id="f_one_off"><span>Handle one test, then stop (-1)</span></label>
   </div>
  </fieldset>
 
@@ -1266,6 +1336,7 @@ canvas{position:absolute;top:0;left:0;width:100%;height:100%}
 
   <div class="card logcard">
     <div class="logbar"><b>Output</b>
+      <button type="button" class="app-only" id="logtoggle">Show</button>
       <label><input type="checkbox" id="autoscroll" checked>Auto-scroll</label>
       <button id="savelog">Save log</button>
       <button id="csv">Export CSV</button>
@@ -1279,6 +1350,50 @@ canvas{position:absolute;top:0;left:0;width:100%;height:100%}
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
+// ---------------- language (?lang=he inside the app; the Jetson's own screen stays in English) ----------------
+const HE_ON = document.documentElement.lang === "he";
+const HE = {
+  "Role of the Jetson (": "תפקיד ה-Jetson (", "Client": "לקוח", "connects and runs the test": "מתחבר ומריץ את הבדיקה",
+  "Server": "שרת", "waits for a client": "מחכה ללקוח", "Preset": "תבנית", "Custom": "מותאם אישית",
+  "Connection": "חיבור", "Server IP": "כתובת השרת", "Port": "פורט", "Test": "בדיקה",
+  "max throughput, retransmits": "תפוקה מרבית, שידורים חוזרים", "fixed rate, loss & jitter": "קצב קבוע, אובדן וג'יטר",
+  "Bandwidth (-b)": "רוחב פס (-b)", "Duration s (0 = endless)": "משך בשניות (0 = ללא הגבלה)",
+  "Packet length (-l)": "אורך חבילה (-l)", "Parallel streams (-P)": "זרמים מקבילים (-P)", "TCP window (-w)": "חלון TCP ‏(-w)",
+  "Report every (s)": "דיווח כל (שניות)", "Reverse (-R)": "הפוך (-R)",
+  "the server sends, the Jetson receives": "השרת שולח, ה-Jetson מקבל",
+  "Show server's results at the end": "הצג בסוף את תוצאות השרת",
+  "--get-server-output (UDP loss is measured by the receiver)": "‎--get-server-output‏ (אובדן UDP נמדד בצד המקבל)",
+  "Handle one test, then stop (-1)": "בדיקה אחת ואז עצירה (-1)", "Command": "פקודה", "Copy": "העתק", "Copied": "הועתק",
+  "Copy command": "העתק את הפקודה", "Start": "התחל", "Stop": "עצור", "Current": "עכשיו", "Average": "ממוצע",
+  "Min": "מינימום", "Max": "מקסימום", "Packet loss": "אובדן חבילות", "Jitter": "ג'יטר", "TCP retransmits": "שידורים חוזרים TCP",
+  "Charts": "גרפים", "+ Add chart": "+ הוסף גרף", "Per row": "בשורה", "No charts. Press": "אין גרפים. לחץ על",
+  "Output": "פלט", "Auto-scroll": "גלילה אוטומטית", "Save log": "שמור לוג", "Export CSV": "ייצוא CSV", "Clear": "נקה",
+  "connecting…": "מתחבר…", "Idle": "ממתין", "Running": "רץ", "Stopping…": "עוצר…",
+  "Disconnected - is iperf_web.py running?": "אין חיבור - האם iperf_web.py רץ?",
+  "Version:": "גרסה:", "This page:": "הדף הזה:", "Bandwidth": "רוחב פס", "Lost packets": "חבילות שאבדו",
+  "No data - UDP only, measured on the receiving side": "אין נתונים - רק UDP, נמדד בצד המקבל",
+  "No data - TCP only, on the sending side (Linux)": "אין נתונים - רק TCP, בצד השולח (Linux)",
+  "Waiting for a client to connect…": "מחכה שלקוח יתחבר…", "Press Start to run a test": "לחץ על התחל כדי להריץ בדיקה",
+  "No data": "אין נתונים", "packet loss %": "אובדן חבילות %", "packets": "חבילות", "count": "מספר",
+  "More options": "אפשרויות נוספות", "Fewer options": "פחות אפשרויות", "Show": "הצג", "Hide": "הסתר",
+  "Could not reach the Jetson.": "אין חיבור ל-Jetson.", "Chart type to add": "סוג הגרף להוספה",
+  "Change what this chart shows": "שנה את מה שהגרף מציג", "Remove this chart": "הסר את הגרף", "Add a chart": "הוסף גרף",
+  "e.g. 14M, 0 = max": "למשל 14M, ‏0 = מרבי", "e.g. 1300": "למשל 1300", "e.g. 256K": "למשל 256K",
+};
+function tr(s) { return HE_ON && HE[s] ? HE[s] : s; }
+function translatePage() {
+  if (!HE_ON) return;
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+  let n;
+  while ((n = walk.nextNode())) {
+    const key = n.nodeValue.trim();
+    if (key && HE[key]) n.nodeValue = n.nodeValue.replace(key, HE[key]);
+  }
+  document.querySelectorAll("[placeholder],[title]").forEach(el => {
+    for (const a of ["placeholder", "title"]) { const v = el.getAttribute(a); if (v && HE[v]) el.setAttribute(a, HE[v]); }
+  });
+}
+
 const TEXT_KEYS = ["host","port","bw","time","length","mss","window","parallel","dscp","interval"];
 const BOOL_KEYS = ["reverse","server_output","one_off"];
 let info = null, epoch = "", since = 0, status = "idle", series = [], runParams = {};
@@ -1324,7 +1439,13 @@ function updateMode() {
   let hint;
   // The page is the same in every browser (also on the PC): it always describes the Jetson's role.
   const pcServer = " Client: the PC is the server (start_server.bat).";
-  if (server) hint = "The Jetson waits for a client to connect.";
+  if (HE_ON) {
+    const he = " לקוח: ה-PC הוא השרת (start_server.bat).";
+    if (server) hint = "ה-Jetson מחכה שלקוח יתחבר.";
+    else if (p.reverse) hint = `${p.host || "השרת"} שולח, ה-Jetson מקבל.` + he;
+    else hint = `ה-Jetson שולח אל ${p.host || "השרת"}.` + he;
+  }
+  else if (server) hint = "The Jetson waits for a client to connect.";
   else if (p.reverse) hint = `${p.host || "the server"} sends traffic, the Jetson receives.` + pcServer;
   else hint = `The Jetson sends traffic to ${p.host || "the server"}.` + pcServer;
   $("#modehint").textContent = hint;
@@ -1356,10 +1477,10 @@ function setStatus(st) {
   const pill = $("#status");
   pill.className = "pill " + st;
   const port = (runParams.port || "5201");
-  pill.textContent = {
+  pill.textContent = tr({
     idle: "Idle", running: "Running", stopping: "Stopping…",
-    listening: `Server listening on port ${port}`, offline: "Disconnected - is iperf_web.py running?",
-  }[st] || st;
+    listening: HE_ON ? `השרת מאזין בפורט ${port}` : `Server listening on port ${port}`, offline: "Disconnected - is iperf_web.py running?",
+  }[st] || st);
   const busy = st === "running" || st === "listening" || st === "stopping";
   $("#start").disabled = busy || st === "offline";
   $("#stop").disabled = !busy;
@@ -1439,7 +1560,7 @@ function nextChartId() { return chartCfg.charts.reduce((m, x) => Math.max(m, x.i
 
 function typeSelect(selected) {
   const sel = document.createElement("select");
-  for (const k of CHART_KEYS) sel.add(new Option(CHART_TYPES[k].title, k, false, k === selected));
+  for (const k of CHART_KEYS) sel.add(new Option(tr(CHART_TYPES[k].title), k, false, k === selected));
   return sel;
 }
 
@@ -1457,21 +1578,22 @@ function renderCharts() {
     const head = document.createElement("div");
     head.className = "chart-head";
     const sel = typeSelect(cfg.type);
-    sel.title = "Change what this chart shows";
+    sel.title = tr("Change what this chart shows");
     sel.onchange = () => { cfg.type = sel.value; saveChartCfg(); renderCharts(); };
     const key = document.createElement("span");
     key.className = "key";
     key.style.setProperty("--kc", `var(${t.color})`);
     key.innerHTML = "<i></i>";
-    key.append(t.unit);
+    key.append(tr(t.unit));
     const lossKey = document.createElement("span");
     lossKey.className = "key loss";
     lossKey.hidden = true;
-    lossKey.innerHTML = "<i></i>packet loss %";
+    lossKey.innerHTML = "<i></i>";
+    lossKey.append(tr("packet loss %"));
     const spacer = document.createElement("span");
     spacer.className = "spacer";
     const del = document.createElement("button");
-    del.type = "button"; del.className = "del"; del.title = "Remove this chart"; del.textContent = "✕";
+    del.type = "button"; del.className = "del"; del.title = tr("Remove this chart"); del.textContent = "✕";
     del.onclick = () => {
       chartCfg.charts = chartCfg.charts.filter(x => x !== cfg);
       saveChartCfg(); renderCharts();
@@ -1487,7 +1609,7 @@ function renderCharts() {
   }
   $("#chartsempty").hidden = chartCfg.charts.length > 0;
   $("#addchart").disabled = chartCfg.charts.length >= MAX_CHARTS;
-  $("#addchart").title = chartCfg.charts.length >= MAX_CHARTS ? `Up to ${MAX_CHARTS} charts` : "Add a chart";
+  $("#addchart").title = chartCfg.charts.length >= MAX_CHARTS ? `Up to ${MAX_CHARTS} charts` : tr("Add a chart");
   const used = new Set(chartCfg.charts.map(x => x.type));
   $("#addtype").value = CHART_KEYS.find(k => !used.has(k)) || "bw";
   const colsInput = document.querySelector(`input[name=cols][value="${chartCfg.cols}"]`);
@@ -1538,12 +1660,12 @@ function drawChart(view) {
     lines.forEach((ln, i) => c.fillText(ln, w / 2, h / 2 + (i - (lines.length - 1) / 2) * 18));
   };
   if (!s.length) {
-    message(status === "listening" ? "Waiting for a client to connect…" : "Press Start to run a test");
+    message(tr(status === "listening" ? "Waiting for a client to connect…" : "Press Start to run a test"));
     return;
   }
   const vals = s.map(t.get);
   const real = vals.filter(v => v !== null && v !== undefined);
-  if (!real.length) { message(t.empty || "No data"); return; }
+  if (!real.length) { message(tr(t.empty || "No data")); return; }
 
   c.font = "11px Segoe UI, system-ui, sans-serif";
   const color = col(t.color);
@@ -1571,7 +1693,7 @@ function drawChart(view) {
     c.fillText(fmt(tt) + "s", X(tt), mt + ph + 7);
   }
   c.save(); c.translate(13, mt + ph / 2); c.rotate(-Math.PI / 2); c.textAlign = "center"; c.textBaseline = "middle";
-  c.fillText(t.unit, 0, 0); c.restore();
+  c.fillText(tr(t.unit), 0, 0); c.restore();
 
   if (t.bars) {
     // one bar per interval (counts)
@@ -1679,9 +1801,9 @@ async function init() {
     if (av.dev) tip.push("running from the repo, not deployed");
     $("#ver").title = "Version " + av.version + (tip.length ? " (" + tip.join(", ") + ")" : "");
   }
-  line("Version:", (av.version || "unknown") + (av.commit ? ` (commit ${av.commit}${av.changes === "uncommitted" ? ", uncommitted changes" : ""})` : "") + (av.dev ? " (dev)" : ""));
+  line(tr("Version:"), (av.version || "unknown") + (av.commit ? ` (commit ${av.commit}${av.changes === "uncommitted" ? ", uncommitted changes" : ""})` : "") + (av.dev ? " (dev)" : ""));
   line("iperf3:", info.version + (info.live ? "" : " (output may appear only at the end)"));
-  if (info.ips.length) line("This page:", info.ips.map(x => `http://${x[1]}:${info.web_port}`).join("  "));
+  if (info.ips.length) line(tr("This page:"), info.ips.map(x => `http://${x[1]}:${info.web_port}`).join("  "));
 
   document.querySelectorAll("#form input, #form select:not(#preset)").forEach(el => {
     el.addEventListener("input", onFormChange); el.addEventListener("change", onFormChange);
@@ -1695,10 +1817,10 @@ async function init() {
     try {
       const r = await api("/api/start", readParams());
       if (!r.ok) { $("#errors").textContent = r.errors.join("\n"); $("#start").disabled = false; }
-    } catch (e) { $("#errors").textContent = "Could not reach the Jetson."; $("#start").disabled = false; }
+    } catch (e) { $("#errors").textContent = tr("Could not reach the Jetson."); $("#start").disabled = false; }
   };
   $("#stop").onclick = () => api("/api/stop", {}).catch(() => {});
-  $("#copy").onclick = () => { copyText($("#cmd").textContent); $("#copy").textContent = "Copied"; setTimeout(() => $("#copy").textContent = "Copy", 1200); };
+  $("#copy").onclick = () => { copyText($("#cmd").textContent); $("#copy").textContent = tr("Copied"); setTimeout(() => $("#copy").textContent = tr("Copy"), 1200); };
   $("#clear").onclick = () => { $("#log").textContent = ""; logStore = []; };
   $("#savelog").onclick = () => download(`iperf3_log_${stamp()}.txt`, logStore.join("\r\n") + "\r\n", "text/plain");
   $("#csv").onclick = () => {
@@ -1714,9 +1836,23 @@ async function init() {
 }
 
 // Theme and charts work even before the Jetson answers.
+translatePage();
+if (document.documentElement.dataset.app) {
+  const root = document.documentElement;
+  $("#advtoggle").onclick = () => {
+    const on = root.classList.toggle("showadv");
+    $("#advtoggle").textContent = tr(on ? "Fewer options" : "More options");
+  };
+  $(".logcard").classList.add("folded");
+  $("#logtoggle").onclick = () => {
+    const folded = $(".logcard").classList.toggle("folded");
+    $("#logtoggle").textContent = tr(folded ? "Show" : "Hide");
+    if (!folded) $("#log").scrollTop = $("#log").scrollHeight;
+  };
+}
 showTheme();
 $("#theme").onclick = () => setTheme(THEMES[currentTheme()].next);
-for (const k of CHART_KEYS) $("#addtype").add(new Option(CHART_TYPES[k].title, k));
+for (const k of CHART_KEYS) $("#addtype").add(new Option(tr(CHART_TYPES[k].title), k));
 $("#addchart").onclick = () => {
   if (chartCfg.charts.length >= MAX_CHARTS) return;
   chartCfg.charts.push({id: nextChartId(), type: $("#addtype").value || "bw"});

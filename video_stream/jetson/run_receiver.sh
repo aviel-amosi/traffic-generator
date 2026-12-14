@@ -8,4 +8,12 @@ if ! command -v gst-launch-1.0 >/dev/null 2>&1; then
     echo "gst-launch-1.0 was not found. It comes with JetPack."
     exit 1
 fi
-exec python3 video_rx.py "$@"
+# Each run is also written to logs/jetson_rx_<time>.csv (per second + summary); the PC's
+# TrafficGenerator History copies them over SSH. --csv FILE chooses another file.
+CSV=()
+case " $* " in *" --csv "*) ;; *)
+    mkdir -p logs
+    ls -1 logs/jetson_rx_*.csv 2>/dev/null | sort -r | tail -n +101 | xargs -r rm -f
+    CSV=(--csv "logs/jetson_rx_$(date +%Y-%m-%d_%H%M%S).csv") ;;
+esac
+exec python3 video_rx.py "${CSV[@]}" "$@"

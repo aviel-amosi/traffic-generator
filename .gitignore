@@ -12,3 +12,12 @@ __pycache__/
 # Result of the last setup_network.bat run (local to each PC)
 iperf_web/windows/last_run.json
 iperf_web/windows/logs/
+
+# TrafficGenerator.exe build files (appuild.bat)
+app/obj/
+
+# Video sessions recorded by pc_receiver.bat (--csv)
+video_stream/windows/logs/
+
+# The videos the app's Video page sends (local files, not part of this repo)
+video_stream/video_file_running/

@@ -124,22 +124,51 @@ function Write-Log([string]$msg) {
         [IO.File]::AppendAllText($script:logFile, (Get-Date).ToString("HH:mm:ss ") + $msg + "`r`n", (New-Object Text.UTF8Encoding($false)))
     }
 }
-function Say([string]$msg, [string]$color = "Gray") { Write-Host $msg -ForegroundColor $color; Write-Log $msg }
+# TrafficGenerator.exe runs this script with TG_GUI=1: the output then also carries machine-readable
+# events ("##TG {json}" lines), and the questions are answered through stdin. Without it nothing changes.
+$gui = $env:TG_GUI -eq "1"
+if ($gui) {
+    [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+    [Console]::InputEncoding = New-Object Text.UTF8Encoding($false)
+}
+function Emit([string]$type, $data = @{}) {
+    if (-not $gui) { return }
+    $o = [ordered]@{ type = $type }
+    foreach ($k in $data.Keys) { $o[$k] = $data[$k] }
+    [Console]::Out.WriteLine("##TG " + (ConvertTo-Json $o -Compress -Depth 8))
+}
+function Say([string]$msg, [string]$color = "Gray") {
+    if ($gui) { Emit "log" @{ c = $color; t = $msg } } else { Write-Host $msg -ForegroundColor $color }
+    Write-Log $msg
+}
 # Read-Host that also writes the question and the answer to the log.
-function Read-Answer([string]$prompt) {
-    $a = Read-Host $prompt
+# With TG_GUI the question goes to the app as a "prompt" event (kind: text, yesno, choice, cables).
+function Read-Answer([string]$prompt, [string]$kind = "text", $extra = @{}) {
+    if ($gui) {
+        $d = @{ kind = $kind; text = $prompt.Trim() }
+        foreach ($k in $extra.Keys) { $d[$k] = $extra[$k] }
+        Emit "prompt" $d
+        $a = [Console]::In.ReadLine()
+        if ($null -eq $a) { $a = "" }
+    } else {
+        $a = Read-Host $prompt
+    }
     Write-Log "$($prompt.Trim()): [$a]"
     return $a
 }
-function Step([string]$msg) { Say ""; Say $msg "Cyan" }
+function Step([string]$msg) {
+    Say ""; Say $msg "Cyan"
+    if ($msg -match '^\[(\d+)/(\d+)\]\s*(.*)$') { Emit "step" @{ n = [int]$matches[1]; of = [int]$matches[2]; title = $matches[3] } }
+}
 function Finish([int]$code) {
     Say ""
-    if ($script:logFile) { Write-Host "Log: $script:logFile" -ForegroundColor DarkGray }
+    Emit "end" @{ code = $code; log = "$script:logFile" }
+    if ($script:logFile -and -not $gui) { Write-Host "Log: $script:logFile" -ForegroundColor DarkGray }
     if (-not $NoPause) { Read-Host "Press Enter to close" | Out-Null }
     exit $code
 }
 function Fail([string]$msg) { Say $msg "Red"; Finish 1 }
-function Read-YesNo([string]$q) { return ((Read-Answer "$q (Y/N)") -match "^[Yy]") }
+function Read-YesNo([string]$q) { return ((Read-Answer "$q (Y/N)" "yesno") -match "^[Yy]") }
 
 function ConvertTo-UInt32([string]$ip) {
     $b = ([Net.IPAddress]::Parse($ip)).GetAddressBytes()
@@ -237,14 +266,20 @@ function Set-JetsonProfile([string]$addr, [string]$name, $prof) {
     # Cables on the modems: the Jetson reports by itself in step 5 (rf_probe.py -> UDP to this PC).
     $jsGw = Get-Gateway $prof.jetson
     if ($prof.move_cables -and $jsGw) { $a += @("--probe", "$($prof.pc.ip),$($jsGw.via),$ProbePort") }
-    Say "  Jetson ($addr): type the Jetson password for sudo if asked." "Yellow"
-    # Start-Process keeps ssh attached to this console: the sudo prompt and the Jetson's output are
-    # shown, and its exit code is not mixed into this function's return value.
-    $remote = "sudo bash $remoteScript " + ($a -join " ")
-    $p = Start-Process ssh -NoNewWindow -Wait -PassThru -ArgumentList @(
-        "-t", "-o", "ConnectTimeout=5", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "HostName=$addr", "jetson", "`"$remote`"")
-    $code = $p.ExitCode
+    if ($gui) {
+        $code = Invoke-JetsonSudo $addr ("bash $remoteScript " + ($a -join " "))
+        if ($null -eq $code) { return $false }
+    } else {
+        Say "  Jetson ($addr): type the Jetson password for sudo if asked." "Yellow"
+        # Start-Process keeps ssh attached to this console: the sudo prompt and the Jetson's output are
+        # shown, and its exit code is not mixed into this function's return value.
+        $remote = "sudo bash $remoteScript " + ($a -join " ")
+        $p = Start-Process ssh -NoNewWindow -Wait -PassThru -ArgumentList @(
+            "-t", "-o", "ConnectTimeout=5", "-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "HostName=$addr", "jetson", "`"$remote`"")
+        $code = $p.ExitCode
+    }
+    $cut = ($code -eq 255)
     $from = $addr
     if ($code -eq 255) {
         # If the Jetson's link restarts during the apply, this SSH session is cut. The apply keeps running
@@ -267,8 +302,47 @@ function Set-JetsonProfile([string]$addr, [string]$name, $prof) {
     $out = @(Invoke-Jetson $from "cat ~/.setup_network_apply.log")
     $out | ForEach-Object { Write-Log "    $_" }
     # After a cut the rest of the output was not shown: show all of it now.
-    if ($p.ExitCode -eq 255) { $out | ForEach-Object { Write-Host "    $_" } }
+    if ($cut) { $out | ForEach-Object { if ($gui) { Emit "log" @{ c = "Gray"; t = "    $_" } } else { Write-Host "    $_" } } }
     return ($code -eq 0)
+}
+# TG_GUI only: runs "sudo -S <cmd>" on the Jetson without a terminal. The password comes from TG_SUDO
+# (set by the app for this process only), or is asked from the app. It is written raw with "\n": a
+# PowerShell pipe would add "\r" and sudo would take it as part of the password. Never logged.
+# Returns the exit code, or $null when no password was given.
+function Invoke-JetsonSudo([string]$addr, [string]$cmd) {
+    $pw = $env:TG_SUDO
+    if (-not $pw) { $pw = $script:sudoPw }
+    if (-not $pw) {
+        Emit "prompt" @{ kind = "password"; text = "Jetson sudo password" }
+        $pw = [Console]::In.ReadLine()
+        if (-not $pw) { Say "  No sudo password was given. Nothing was changed on the Jetson." "Red"; return $null }
+        $script:sudoPw = $pw
+    }
+    Say "  Jetson ($addr): running as root (sudo) ..." "Yellow"
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = "ssh"
+    $psi.Arguments = "-o ConnectTimeout=5 -o LogLevel=ERROR -o StrictHostKeyChecking=accept-new -o HostName=$addr jetson `"sudo -S -p '' $cmd`""
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = New-Object Text.UTF8Encoding($false)
+    $psi.StandardErrorEncoding = New-Object Text.UTF8Encoding($false)
+    $p = [Diagnostics.Process]::Start($psi)
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $bytes = [Text.Encoding]::UTF8.GetBytes($pw + "`n")
+    try { $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length); $p.StandardInput.BaseStream.Flush() } catch { }
+    try { $p.StandardInput.Close() } catch { }
+    while ($null -ne ($line = $p.StandardOutput.ReadLine())) { Say "    $line" }
+    $p.WaitForExit()
+    $err = "$($errTask.Result)"
+    foreach ($l in @($err -split "`r?`n" | Where-Object { $_ -and $_ -notmatch "^\[sudo\]" })) { Say "    $l" "DarkGray" }
+    if ($err -match "incorrect password|try again|no password was provided|a password is required") {
+        Emit "sudo_failed" @{}
+        Say "  The Jetson did not accept the sudo password." "Red"
+    }
+    return $p.ExitCode
 }
 # Runs the elevated worker (UAC) that sets this PC's addresses, routes and firewall.
 function Set-PcProfile($prof) {
@@ -281,6 +355,7 @@ function Set-PcProfile($prof) {
     ConvertTo-Json $req -Depth 4 | Set-Content -Path $tmp -Encoding UTF8
     Write-Log ("PC request for the administrator step: " + (ConvertTo-Json $req -Depth 4 -Compress))
     Say "  PC: confirm the administrator prompt (UAC)." "Yellow"
+    Emit "uac" @{}
     try {
         Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList @(
             "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-WorkerRequest", "`"$tmp`"") -ErrorAction Stop
@@ -328,6 +403,7 @@ function Show-Diff([string]$label, $state, $wanted) {
     $del = @($state.addr | Where-Object { $wanted.addr -notcontains $_ })
     $addR = @($wanted.route | Where-Object { $state.route -notcontains $_ })
     $delR = @($state.route | Where-Object { $wanted.route -notcontains $_ })
+    Emit "diff" @{ side = $label; add = $add; del = $del; addRoute = $addR; delRoute = $delR }
     if (($add.Count + $del.Count + $addR.Count + $delR.Count) -eq 0) { Say ("  {0,-7} no change" -f $label); return }
     foreach ($x in $del)  { Say ("  {0,-7} remove address {1}   (leftover)" -f $label, $x) "Yellow" }
     foreach ($x in $delR) { Say ("  {0,-7} remove route   {1}   (leftover)" -f $label, ($x -replace ",", " via ")) "Yellow" }
@@ -474,7 +550,7 @@ function Save-Profile([string]$name, $prof) {
 }
 
 # ====================================================================== load profiles
-$host.UI.RawUI.WindowTitle = "Network setup PC <-> Jetson"
+try { $host.UI.RawUI.WindowTitle = "Network setup PC <-> Jetson" } catch { }
 Say ""
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $script:logFile = Join-Path $logDir ("setup_network_{0:yyyy-MM-dd_HHmmss}.log" -f (Get-Date))
@@ -532,7 +608,8 @@ if (-not $via) {
         Say ("  [{0}] {1,-18} {2}  ({3}, now: {4})" -f ($i + 1), $a.Name, $a.InterfaceDescription, $a.LinkSpeed, $cur)
     }
     $n = 0
-    if (-not [int]::TryParse((Read-Answer "Which adapter is the cable to the Jetson? Enter its number"), [ref]$n) -or $n -lt 1 -or $n -gt $wired.Count) {
+    $opts = @(for ($i = 0; $i -lt $wired.Count; $i++) { "$($wired[$i].Name) - $($wired[$i].InterfaceDescription)" })
+    if (-not [int]::TryParse((Read-Answer "Which adapter is the cable to the Jetson? Enter its number" "choice" @{ options = $opts }), [ref]$n) -or $n -lt 1 -or $n -gt $wired.Count) {
         Fail "Invalid choice. Nothing was changed."
     }
     $adapter = $wired[$n - 1]
@@ -550,6 +627,7 @@ if (-not $adapter) { Fail "  Could not find the adapter that leads to $via." }
 $viaText = if ($via -eq $mgmtJetson) { "management address" } else { "LAN address - the management address is added in this run" }
 Say "  Jetson found at $via ($viaText)" "Green"
 Say "  PC adapter: $($adapter.Name)  ($($adapter.InterfaceDescription), $($adapter.LinkSpeed))"
+Emit "connected" @{ via = $via; management = ($via -eq $mgmtJetson); adapter = $adapter.Name; adapterDesc = $adapter.InterfaceDescription; speed = "$($adapter.LinkSpeed)" }
 if (-not (Copy-JetsonScript $via)) { Fail "  Could not copy setup_network.sh to the Jetson." }
 
 # ====================================================================== 2. exchange
@@ -588,6 +666,13 @@ if ($js.probe_started) {
         if ($js.probe_echo_from) { Say "          pings from other computers: $($js.probe_echo_from)" "DarkGray" }
     }
 }
+Emit "state" @{
+    pc = @{ adapter = $adapter.Name; addr = @($pc.addr); route = @($pc.route); profile = (Find-Profile $pc 'pc') }
+    jetson = @{ iface = "$($js.iface)"; link = "$($js.link)"; speed = "$($js.speed)"; addr = @($jsState.addr); route = @($jsState.route)
+                profile = (Find-Profile $jsState 'jetson'); iperfWeb = "$($js.version_iperf_web)"; videoStream = "$($js.version_video_stream)"
+                clockSkew = [int]$skew; lastApplied = "$($js.state_profile)"; other = @($js.other | Where-Object { $_ }) }
+    last = $(if ($last) { @{ profile = $last.profile; time = $last.time; verify = $last.verify } } else { $null })
+}
 if ($last) {
     Say ("  Last run: {0}, {1}, verify {2}" -f $last.profile.ToUpper(), $last.time, $last.verify)
 } else {
@@ -619,6 +704,7 @@ if ($choice -eq "last") {
 }
 $prof = $profiles.$choice
 Say "  Profile: $($choice.ToUpper()) - $($prof.description)" "Green"
+Emit "decided" @{ profile = $choice; description = "$($prof.description)"; moveCables = [bool]$prof.move_cables }
 Show-Values $prof
 if (-not $Profile -and -not $DryRun) {
     # Interactive: the values can be edited here, and are saved in network_profiles.json.
@@ -658,7 +744,7 @@ Say ""
 Say "  Changes:"
 Show-Diff "PC" $pc $wantPc
 Show-Diff "Jetson" $jsState $wantJs
-if ($DryRun) { Say ""; Say "Dry run: nothing was changed." "Cyan"; Finish 0 }
+if ($DryRun) { Say ""; Say "Dry run: nothing was changed." "Cyan"; Emit "dryrun" @{}; Finish 0 }
 
 # ====================================================================== 4. apply
 Step "[4/5] Apply"
@@ -688,6 +774,7 @@ $pcRoutes = if ($pcAfter.route) { "; routes " + (Format-Items $pcAfter.route) } 
 $jsRoutes = if ($jsAfterState.route) { "; routes " + (Format-Items $jsAfterState.route) } else { "" }
 Say ("  PC      now: {0}{1}" -f (Format-Items $pcAfter.addr), $pcRoutes) $(if ($pcOk) { "Green" } else { "Red" })
 Say ("  Jetson  now: {0}{1}" -f (Format-Items $jsAfterState.addr "unknown"), $jsRoutes) $(if ($jsOk) { "Green" } else { "Red" })
+Emit "applied" @{ pc = @($pcAfter.addr); pcRoutes = @($pcAfter.route); jetson = @($jsAfterState.addr); jetsonRoutes = @($jsAfterState.route); pcOk = $pcOk; jetsonOk = $jsOk }
 if (-not ($pcOk -and $jsOk)) { Fail "  The result does not match the profile. Run again." }
 
 if ($prof.move_cables) {
@@ -695,7 +782,7 @@ if ($prof.move_cables) {
     Say "  Now move the cables:" "Cyan"
     Say "    PC adapter '$($adapter.Name)'  ->  the ground modem"
     Say "    Jetson $($js.iface)  ->  the air modem"
-    Read-Answer "  Press Enter when the cables are connected" | Out-Null
+    Read-Answer "  Press Enter when the cables are connected" "cables" @{ pcAdapter = $adapter.Name; jetsonIface = "$($js.iface)" } | Out-Null
 }
 
 # ====================================================================== 5. verify
@@ -703,6 +790,7 @@ Step "[5/5] Verify"
 $checks = @()
 function Add-Check([string]$name, [string]$result, [string]$detail) {
     $script:checks += [pscustomobject]@{ name = $name; result = $result; detail = $detail }
+    Emit "check" @{ name = $name; result = $result; detail = $detail }
     $color = switch ($result) { "PASS" { "Green" } "FAIL" { "Red" } "WARN" { "Yellow" } default { "Gray" } }
     Say ("  {0,-4}  {1,-18} {2}" -f $result, $name, $detail) $color
 }
@@ -710,6 +798,7 @@ function Add-Check([string]$name, [string]$result, [string]$detail) {
 function Add-Note([string]$text, [string]$color = "Gray") {
     $c = $script:checks[-1]
     $c.detail = "$($c.detail); $text"
+    Emit "note" @{ name = $c.name; text = $text; c = $color }
     Say ("  {0,-4}  {1,-18} {2}" -f "", "", $text) $color
 }
 # The newest report of the Jetson's RF probe (rf_probe.py) that arrived by $until, or $null.
@@ -861,10 +950,11 @@ $run = [pscustomobject][ordered]@{
 }
 [IO.File]::WriteAllText($lastRunFile, (ConvertTo-PrettyJson $run) + "`n", (New-Object Text.UTF8Encoding($false)))
 
+$pageHost = if ($prof.move_cables) { $pcTarget } else { $target }
+Emit "result" @{ verdict = $verdict; profile = $choice; page = "http://${pageHost}:8080"; log = "$script:logFile" }
 Say ""
 if ($verdict -eq "PASS") {
     Say "Result: PASS ($($choice.ToUpper())). Saved in last_run.json." "Green"
-    $pageHost = if ($prof.move_cables) { $pcTarget } else { $target }
     Say "Next: double-click start_server.bat (opens http://${pageHost}:8080 on the PC and on the Jetson)" "Cyan"
     Finish 0
 }
