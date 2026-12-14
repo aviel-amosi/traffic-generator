@@ -39,8 +39,9 @@ function Find-Tool($name) {
 }
 $ffplay = Find-Tool "ffplay"
 if (-not $ffplay -and -not $NoVideo) {
-    Stop-Script ("ffplay was not found (it comes with ffmpeg). Copy the tools\ffmpeg folder from a PC that has it,`n" +
-                 "or install it (needs internet) with:  winget install --id Gyan.FFmpeg -e")
+    Stop-Script ("ffplay was not found. It is not in tools\ffmpeg (kept small: the app does not need it).`n" +
+                 "Install it (needs internet) with:  winget install --id Gyan.FFmpeg -e`n" +
+                 "or put ffplay.exe from an ffmpeg build into tools\ffmpeg. -NoVideo works without it.")
 }
 
 # ---- 2. firewall: the Jetson's packets must be allowed in ----

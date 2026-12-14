@@ -49,7 +49,7 @@
 מכאן והלאה `ssh jetson` עובד בלי סיסמה.
 
 **לכיוון Jetson → PC צריך גם:**
-- **Python 3** ב-PC (`winget install --id Python.Python.3.12 -e`). ‏`ffplay`, שמציג את הווידאו, מגיע עם ffmpeg.
+- **Python 3** ב-PC (`winget install --id Python.Python.3.12 -e`). ‏`ffplay`, שמציג את הווידאו, מגיע עם ffmpeg של winget. הוא לא נמצא בתיקייה `tools\ffmpeg` (כדי לחסוך 220MB), ולכן כאן צריך אינטרנט פעם אחת, או להעתיק את `ffplay.exe` לתיקייה הזו. האפליקציה (מסך Video) לא צריכה אותו.
 - **כלל Firewall** שמאפשר UDP 5004 נכנס, אחרת Windows חוסם את הווידאו והמקבל מראה רק `NO INPUT`. ‏`iperf_web\windows\setup_network.bat` מוסיף אותו, וגם `pc_receiver.bat` מציע להוסיף אותו בהרצה הראשונה. בשתי הדרכים צריך לאשר הרשאות מנהל פעם אחת. שם הכלל: `video_stream UDP 5004`.
 
 ### צד Jetson

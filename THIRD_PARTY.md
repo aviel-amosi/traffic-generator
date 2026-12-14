@@ -13,6 +13,6 @@ the project folder. `tools/ffmpeg/LICENSE` and `tools/ffmpeg/README.txt` (build 
 
 | File | Project | License | Source |
 |---|---|---|---|
-| `ffmpeg.exe`, `ffprobe.exe`, `ffplay.exe` (9.1 full build, win64, from www.gyan.dev) | FFmpeg | GPLv3 | https://ffmpeg.org — source: https://github.com/FFmpeg/FFmpeg |
+| `ffmpeg.exe`, `ffprobe.exe` (9.1 full build, win64, from www.gyan.dev; `ffplay.exe` left out to save 220 MB) | FFmpeg | GPLv3 | https://ffmpeg.org — source: https://github.com/FFmpeg/FFmpeg |
 
 All rights to these binaries belong to their respective authors.
