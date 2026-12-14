@@ -35,6 +35,9 @@
   - המקבל כתוב ב-C# (`app\src\Video.cs`, בלי Python): סופר את חבילות ה-RTP, מסדר אותן (jitter buffer), ומעביר ל-ffmpeg שמפענח לתמונות לחלון.
   - `video_tx.py`: `--events` (שורות `##TG`, פקודות ב-stdin: `q` לעצירה, `t` לשעון), ‏`--scale WxH` ו-`--rate N` לקידוד מחדש של קובץ. בלי הדגלים הפלט לא השתנה. **דורש Deploy של video_stream.**
   - כל סשן נכתב ל-`pc_rx_<זמן>.csv` עם עמודות חדשות (‏`shown_fps`, ‏`jitter_ms`, ‏`net_ms`, ‏`delay_ms`, ‏`delay_max_ms`, ‏`freezes`, ‏`freeze_ms`, ‏`dec_err`), שנכנסות גם ל-History ול-Excel.
+  - **ffmpeg בלי אינטרנט:** ‏`ffmpeg.exe`, ‏`ffprobe.exe` ו-`ffplay.exe` נמצאים בתיקייה `tools\ffmpeg` שבפרויקט, והאפליקציה, ‏`setup_ssh`, ‏`pc_receiver` ו-`stream_video` מחפשים שם קודם.
+    התיקייה עוברת עם העתקה של תיקיית הפרויקט, אבל לא ב-git (כל קובץ בערך 220MB, מעל המגבלה של GitHub). פירוט ב-[THIRD_PARTY.md](THIRD_PARTY.md).
+    `setup_ssh` כבר לא נעצר כשאין ffmpeg ואין אינטרנט: הוא מזהיר וממשיך להגדרת ה-SSH.
   - התיקייה `video_stream\video_file_running` לא נכנסת ל-git, חוץ מסרטון דוגמה אחד קטן (`videoplayback_horse_running.m4v`, ‏1.4MB), כדי שיהיה מה לשלוח אחרי clone.
   - **חבילות פגומות:** אריח, קו בגרף ועמודה `damaged` ב-CSV וב-Excel לחבילות שהגיעו אבל לא שלמות (גודל, בית סנכרון או מונה רצף של MPEG-TS).
     בהרצה ב-RF התמונה נשברה עם "0 אבדו": החבילות הגיעו, אבל עם תוכן שונה. מונה שגיאות הפענוח מזהה עכשיו גם את ההודעות של H.265.

@@ -44,19 +44,30 @@ if ($JetsonIP -eq $mgmtIP -and $candidates.Count -gt 1) {
 $hostOpt = @("-o", "HostName=$JetsonIP")
 
 # ---- 1. ffmpeg ----
+# Only the video needs it (iperf and setup_network do not), so a missing ffmpeg does not stop the SSH setup.
 Write-Host ""
 Write-Host "[1/3] ffmpeg"
+$bundled = Join-Path $PSScriptRoot "..\..\tools\ffmpeg\ffmpeg.exe"
 $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
 if (-not $ff) {
     $ff = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Gyan.FFmpeg*" -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -First 1
 }
-if ($ff) {
+if (Test-Path $bundled) {
+    Write-Host "  found in this folder: tools\ffmpeg (no install needed)" -ForegroundColor Green
+} elseif ($ff) {
     Write-Host "  already installed" -ForegroundColor Green
+} elseif (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Write-Host "  not found, and winget is not available. The video needs ffmpeg: copy tools\ffmpeg from a PC that has it." -ForegroundColor Yellow
+    Write-Host "  Continuing with the SSH setup." -ForegroundColor Yellow
 } else {
-    Write-Host "  installing with winget (about 200 MB) ..."
+    Write-Host "  not in tools\ffmpeg; installing with winget (about 200 MB, needs internet) ..."
     winget install --id Gyan.FFmpeg -e --accept-package-agreements --accept-source-agreements
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "  ffmpeg install failed. Ask IT, or install it manually from ffmpeg.org." }
-    Write-Host "  OK" -ForegroundColor Green
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  ffmpeg install failed (no internet?). The video needs ffmpeg: copy tools\ffmpeg from a PC that has it." -ForegroundColor Yellow
+        Write-Host "  Continuing with the SSH setup." -ForegroundColor Yellow
+    } else {
+        Write-Host "  OK" -ForegroundColor Green
+    }
 }
 
 # ---- 2. SSH key + alias ----

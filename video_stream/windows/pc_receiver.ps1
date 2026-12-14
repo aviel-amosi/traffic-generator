@@ -27,6 +27,9 @@ if (-not $python) {
 }
 
 function Find-Tool($name) {
+    # tools\ffmpeg in this folder first (no internet needed), then PATH, then where winget puts it
+    $local = Join-Path $PSScriptRoot "..\..\tools\ffmpeg\$name.exe"
+    if (Test-Path $local) { return (Resolve-Path $local).Path }
     $cmd = Get-Command $name -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     $hit = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Gyan.FFmpeg*" -Recurse -Filter "$name.exe" -ErrorAction SilentlyContinue |
@@ -36,8 +39,8 @@ function Find-Tool($name) {
 }
 $ffplay = Find-Tool "ffplay"
 if (-not $ffplay -and -not $NoVideo) {
-    Stop-Script ("ffplay was not found (it comes with ffmpeg). Run setup_ssh.bat, or install it with:`n" +
-                 "  winget install --id Gyan.FFmpeg -e")
+    Stop-Script ("ffplay was not found (it comes with ffmpeg). Copy the tools\ffmpeg folder from a PC that has it,`n" +
+                 "or install it (needs internet) with:  winget install --id Gyan.FFmpeg -e")
 }
 
 # ---- 2. firewall: the Jetson's packets must be allowed in ----

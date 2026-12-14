@@ -24,6 +24,9 @@ function Stop-Script($msg) {
 
 # ---- 1. find ffmpeg / ffprobe ----
 function Find-Tool($name) {
+    # tools\ffmpeg in this folder first (no internet needed), then PATH, then where winget puts it
+    $local = Join-Path $PSScriptRoot "..\..\tools\ffmpeg\$name.exe"
+    if (Test-Path $local) { return (Resolve-Path $local).Path }
     $cmd = Get-Command $name -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     $hit = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Gyan.FFmpeg*" -Recurse -Filter "$name.exe" -ErrorAction SilentlyContinue |
@@ -34,8 +37,8 @@ function Find-Tool($name) {
 $ffmpeg = Find-Tool "ffmpeg"
 $ffprobe = Find-Tool "ffprobe"
 if (-not $ffmpeg) {
-    Stop-Script ("ffmpeg was not found. Install it once with:`n" +
-                 "  winget install --id Gyan.FFmpeg -e")
+    Stop-Script ("ffmpeg was not found. Copy the tools\ffmpeg folder from a PC that has it,`n" +
+                 "or install it (needs internet) with:  winget install --id Gyan.FFmpeg -e")
 }
 
 # ---- 2. choose the video ----

@@ -237,7 +237,7 @@ const HE = {
   "Wait for the network setup to finish.": "צריך לחכות שהגדרת הרשת תסתיים.",
   "The Jetson does not answer over SSH.": "ה-Jetson לא עונה ב-SSH.",
   "The video sender on the Jetson is older than this app. Press Deploy on the Jetson page, then send again.": "שולח הווידאו ב-Jetson ישן מהאפליקציה הזו. לחצו Deploy בעמוד Jetson ואז שלחו שוב.",
-  "ffmpeg was not found on this PC. Run Setup SSH (Jetson page), or: winget install --id Gyan.FFmpeg -e": "ffmpeg לא נמצא במחשב הזה. הריצו Setup SSH (עמוד Jetson), או: winget install --id Gyan.FFmpeg -e",
+  "ffmpeg was not found on this PC. Copy the tools\\ffmpeg folder from a PC that has it, or (with internet): winget install --id Gyan.FFmpeg -e": "ffmpeg לא נמצא במחשב הזה. העתיקו את התיקייה tools\\ffmpeg ממחשב שיש בו אותו, או (עם אינטרנט): winget install --id Gyan.FFmpeg -e",
   "The SSH connection to the Jetson was lost.": "חיבור ה-SSH ל-Jetson נותק.",
   // damaged packets
   "Damaged packets": "חבילות פגומות", "Damaged": "פגומות",

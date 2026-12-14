@@ -19,6 +19,10 @@ app/obj/
 # Video sessions recorded by pc_receiver.bat (--csv)
 video_stream/windows/logs/
 
+# ffmpeg for the video, inside the folder so no internet is needed (each .exe ~220 MB, over
+# GitHub's 100 MB limit): copied with the project folder. LICENSE and README.txt stay in git.
+tools/ffmpeg/*.exe
+
 # The videos the app's Video page sends: local files, not part of this repo,
 # except one small sample so that a fresh clone has a video to send
 video_stream/video_file_running/*

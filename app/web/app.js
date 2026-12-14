@@ -1163,7 +1163,7 @@ function renderVideoState() {
     : st.phase === "stopping" ? `<span class="chip"><span class="spin"></span>${esc(t("Stopping…"))}</span>`
     : st.phase === "ended" ? `<span class="chip ${st.error ? "bad" : "ok"}">${esc(st.error ? t("Stopped with an error") : t("Finished"))}${st.csv ? ` · <span class="ltr">${esc(st.csv)}</span>` : ""}</span>` : "";
   const msg = $("#vMsg");
-  const text = st.error || (busy ? V.warn || st.warn : "") || (!V.ffmpeg && V.loaded ? "ffmpeg was not found on this PC. Run Setup SSH (Jetson page), or: winget install --id Gyan.FFmpeg -e" : "");
+  const text = st.error || (busy ? V.warn || st.warn : "") || (!V.ffmpeg && V.loaded ? "ffmpeg was not found on this PC. Copy the tools\\ffmpeg folder from a PC that has it, or (with internet): winget install --id Gyan.FFmpeg -e" : "");
   msg.className = "vmsg " + (st.error || !V.ffmpeg ? "bad" : "warn");
   msg.textContent = text ? t(text) : "";
   renderVideoPanes();

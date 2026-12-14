@@ -255,7 +255,8 @@ namespace TrafficGenerator
         // ------------------------------------------------------------ ffmpeg, ffprobe
         static readonly Dictionary<string, string> tools = new Dictionary<string, string>();
 
-        // The full path of ffmpeg.exe / ffprobe.exe (PATH, then where winget puts Gyan.FFmpeg), or null.
+        // The full path of ffmpeg.exe / ffprobe.exe, or null: tools\ffmpeg in this folder (no internet needed),
+        // then PATH, then where winget puts Gyan.FFmpeg.
         public static string Tool(string name)
         {
             lock (tools)
@@ -264,6 +265,7 @@ namespace TrafficGenerator
                 if (tools.TryGetValue(name, out hit) && File.Exists(hit)) return hit;
                 string exe = name + ".exe";
                 var dirs = new List<string>();
+                if (App.Root != null) dirs.Add(Path.Combine(App.Root, @"tools\ffmpeg"));
                 foreach (string d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';')) if (d.Trim() != "") dirs.Add(d.Trim());
                 string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 dirs.Add(Path.Combine(local, @"Microsoft\WinGet\Links"));
@@ -911,7 +913,7 @@ namespace TrafficGenerator
             string ffmpeg = Tool("ffmpeg");
             if (ffmpeg == null)
             {
-                Fail(s, "receiver", "ffmpeg was not found on this PC. Run Setup SSH (Jetson page), or: winget install --id Gyan.FFmpeg -e");
+                Fail(s, "receiver", "ffmpeg was not found on this PC. Copy the tools\\ffmpeg folder from a PC that has it, or (with internet): winget install --id Gyan.FFmpeg -e");
                 return;
             }
             try
