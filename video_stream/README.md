@@ -150,6 +150,7 @@
 
 1. שמים קובץ וידאו (mp4, m4v, mov, mkv, ts) בתיקייה `video_stream\video_file_running` ובוחרים אותו ברשימה. הוא מועתק ל-Jetson
    (`~/video_stream/videos/`) רק כשהוא חסר שם או בגודל אחר.
+   בתיקייה יש סרטון דוגמה אחד (`videoplayback_horse_running.m4v`). קבצים אחרים שמוסיפים לה נשארים במחשב ולא נכנסים ל-git.
 2. בוחרים איך לשלוח: **As is** (הווידאו של הקובץ, בלי שינוי) או **Re-encode** (ה-Jetson מקודד מחדש בזמן השידור: codec, ‏bitrate, גודל תמונה).
    ב-**Advanced**: פריימים בשנייה, מרווח keyframe, ‏DSCP, **גודל חבילה**, פורט UDP, ‏jitter buffer, ולולאה או פעם אחת.
    גודל החבילה: 1 עד 7 חבילות MPEG-TS בכל חבילת RTP, כלומר 200 עד 1328 בתים (`video_tx.py --ts-per-packet N`; בשורת הפקודה ברירת המחדל נשארה 1328).

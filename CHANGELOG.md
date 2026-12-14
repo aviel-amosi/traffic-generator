@@ -35,7 +35,7 @@
   - המקבל כתוב ב-C# (`app\src\Video.cs`, בלי Python): סופר את חבילות ה-RTP, מסדר אותן (jitter buffer), ומעביר ל-ffmpeg שמפענח לתמונות לחלון.
   - `video_tx.py`: `--events` (שורות `##TG`, פקודות ב-stdin: `q` לעצירה, `t` לשעון), ‏`--scale WxH` ו-`--rate N` לקידוד מחדש של קובץ. בלי הדגלים הפלט לא השתנה. **דורש Deploy של video_stream.**
   - כל סשן נכתב ל-`pc_rx_<זמן>.csv` עם עמודות חדשות (‏`shown_fps`, ‏`jitter_ms`, ‏`net_ms`, ‏`delay_ms`, ‏`delay_max_ms`, ‏`freezes`, ‏`freeze_ms`, ‏`dec_err`), שנכנסות גם ל-History ול-Excel.
-  - התיקייה `video_stream\video_file_running` לא נכנסת ל-git.
+  - התיקייה `video_stream\video_file_running` לא נכנסת ל-git, חוץ מסרטון דוגמה אחד קטן (`videoplayback_horse_running.m4v`, ‏1.4MB), כדי שיהיה מה לשלוח אחרי clone.
   - **חבילות פגומות:** אריח, קו בגרף ועמודה `damaged` ב-CSV וב-Excel לחבילות שהגיעו אבל לא שלמות (גודל, בית סנכרון או מונה רצף של MPEG-TS).
     בהרצה ב-RF התמונה נשברה עם "0 אבדו": החבילות הגיעו, אבל עם תוכן שונה. מונה שגיאות הפענוח מזהה עכשיו גם את ההודעות של H.265.
   - **בדיקת קישור** (Check the link): ‏`video_stream/jetson/udp_check.py` (חדש) שולח חבילות ממוספרות עם תוכן ידוע בשמונה גדלים, והאפליקציה משווה כל אחת בית אחר בית

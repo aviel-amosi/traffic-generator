@@ -13,11 +13,13 @@ __pycache__/
 iperf_web/windows/last_run.json
 iperf_web/windows/logs/
 
-# TrafficGenerator.exe build files (appuild.bat)
+# TrafficGenerator.exe build files (app\build.bat)
 app/obj/
 
 # Video sessions recorded by pc_receiver.bat (--csv)
 video_stream/windows/logs/
 
-# The videos the app's Video page sends (local files, not part of this repo)
-video_stream/video_file_running/
+# The videos the app's Video page sends: local files, not part of this repo,
+# except one small sample so that a fresh clone has a video to send
+video_stream/video_file_running/*
+!video_stream/video_file_running/videoplayback_horse_running.m4v

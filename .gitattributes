@@ -13,3 +13,4 @@ VERSION text
 *.exe  binary
 *.dll  binary
 *.reg  binary
+*.m4v  binary
